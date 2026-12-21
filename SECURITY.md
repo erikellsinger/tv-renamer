@@ -45,9 +45,12 @@ Running TV Renamer safely is largely a deployment responsibility:
 - **Authenticate.** Set `RENAMER_USER` and `RENAMER_PASSWORD` to long unique values. Only set
   `RENAMER_ALLOW_UNAUTHENTICATED=1` on a network you fully trust. With no credentials configured,
   every route except `/healthz` returns 503 by design.
-- **Terminate TLS.** Publish the app only through a TLS reverse proxy, keep the app's own port
-  unpublished, and use a proxy IP allowlist where possible. Do not stack two Basic-auth layers unless
-  the first preserves the original `Authorization` header.
+- **Keep it on the LAN.** This is a single-tenant, no-accounts service with no rate limiting. Do not
+  port-forward it to the internet. Terminate TLS at a reverse proxy if the LAN is not fully trusted, and
+  do not stack two Basic-auth layers unless the first preserves the original `Authorization` header.
+- **Pick a topology knowingly.** The default single container mounts media read-write for both the web
+  and worker processes, so a compromised web process can write media. Run `compose.split.yaml` if you want
+  the web process to keep read-only media mounts.
 - **Keep secrets out of the repository and out of bind mounts.** Secrets live in root-owned mode-0600
   env files outside version control and outside every container directory. `SECRET_KEY` may stay
   blank; TV Renamer then keeps a stable mode-0600 key in the state directory.

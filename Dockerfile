@@ -33,4 +33,4 @@ RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh \
 USER ${RENAMER_UID}:${RENAMER_GID}
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/docker-entrypoint.sh"]
-CMD ["gunicorn", "--bind=[::]:8080", "--workers=1", "--threads=4", "--timeout=120", "--graceful-timeout=30", "--max-requests=1000", "--max-requests-jitter=100", "--access-logfile=-", "--error-logfile=-", "--log-level=info", "app.web:create_app()"]
+CMD ["python", "-m", "app.supervisor"]

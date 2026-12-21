@@ -24,12 +24,18 @@ ARM output
    -> Jellyfin library scan               (outside this project)
 ```
 
-Two long-running services share one SQLite database:
+The default deployment is **one container** running two processes under `app/supervisor.py`; the split
+topology in `compose.split.yaml` runs them as two services:
 
-| Service | Process | Media mounts | Owns |
+| Process | Started by | Media mounts | Owns |
 | --- | --- | --- | --- |
-| `web` | Gunicorn, 1 worker × 4 threads, `[::]:8080`, factory `app.web:create_app()` | incoming + library, **read-only** | review UI, settings, approvals, CSRF, auth |
-| `worker` | `python -m app.worker` | incoming + library, **read-write** | scan, matcher subprocess, moves, undo, recovery, heartbeat |
+| `web` | `gunicorn … app.web:create_app()` (1 worker × 4 threads, `[::]:8080`) | single mode: read-write; split mode: **read-only** | review UI, settings, approvals, CSRF, auth |
+| `worker` | `python -m app.worker` | read-write in both modes | scan, matcher subprocess, moves, undo, recovery, heartbeat |
+
+Single mode is the default because the deployment is LAN-only and one container is simpler to operate.
+The cost is explicit: both processes share the container's read-write media mounts, so a compromised
+web process can write media directly instead of only queueing work through SQLite. `compose.split.yaml`
+restores the read-only web mounts when that boundary matters.
 
 The matcher (`python -m app.matcher`) is both a worker subprocess and a standalone CLI. It is the only
 component that probes media, and it writes a JSON plan but never touches the database.
@@ -44,9 +50,10 @@ multi-episode files, multi-tenancy, acting as a backup system, deleting files to
 2. **Rootless containers.** Every Compose service sets `user:` (`10001:10001` by default). The entrypoint
    refuses UID 0; it never starts as root and drops privileges.
 3. **amd64 only.** `platform: linux/amd64`, rolling `python:3-slim`, no third-party derived images.
-4. **Isolation.** External Docker network `tv-renamer`, no published host ports, no Docker socket,
-   `cap_drop: ALL`, `no-new-privileges`, read-only root filesystems, tmpfs `/tmp` (128 MiB), CPU/memory/PID
-   limits, separate mounts per service.
+4. **Isolation.** External Docker network `tv-renamer`, no published host ports by default, no Docker
+   socket, `cap_drop: ALL`, `no-new-privileges`, read-only root filesystems, tmpfs `/tmp` (128 MiB), and
+   CPU/memory/PID limits. Media and state mounts are per service; the default single container necessarily
+   mounts media read-write for both processes, which `compose.split.yaml` avoids.
 5. **Dual stack.** `docker network create --ipv6 tv-renamer`; Gunicorn binds `[::]:8080`; the proxy
    publishes A and AAAA. Example hostname `tv-renamer.ellsinger.me` is an example, not a commitment.
 6. **Secrets.** Root-owned mode-0600 env files outside every bind mount and outside version control.
@@ -68,9 +75,8 @@ LICENSE                                MIT
 Dockerfile                             linux/amd64 python:3-slim, ffmpeg, tini, nonroot UID/GID
 docker-entrypoint.sh                   refuses UID 0, requires writable /state, applies umask, execs
 requirements.txt                       Flask>=3.1.3,<4 and gunicorn>=27.0.1,<28
-compose.yaml                           production stack from GHCR, both services
-compose.build.yaml                     local build override, tv-renamer:local
-compose.in-place.yaml                  in-place mode override, read-only unused library mount
+compose.yaml                           default single-container stack from GHCR (build context included)
+compose.split.yaml                     optional two-container stack with read-only web media mounts
 compose.truenas.example.yaml           TrueNAS GUI example, /mnt/POOL placeholders
 .env.example                           non-secret host paths, UID/GID, flags
 truenas-secrets.env.example            secret names and guidance only
@@ -83,6 +89,7 @@ app/scanner.py                         ARM title rule, snapshots, fingerprints, 
 app/apply.py                           no-overwrite publish, verified copy, undo, reconciliation
 app/db.py                              schema and every state transition
 app/matcher.py                         ffprobe wrapper, metadata, assignment, plan JSON, CLI
+app/supervisor.py                      runs gunicorn + worker in one container, combined healthcheck
 app/worker.py                          loop, matcher subprocess, apply/undo, recovery, heartbeat
 app/web.py                             Flask app factory, auth, CSRF, headers, routes
 app/templates/*.html                   base, index, jobs, job, history, settings, error
@@ -289,6 +296,23 @@ Names below are the public seams. Tests and the worker depend on them; renaming 
   enums, finite in-range numbers, and never creates directories. Returns a list of messages (400 on error).
 - `/healthz` reports `{status, worker, heartbeat_age}` and returns 503 when the worker heartbeat is stale.
 
+### `app/supervisor.py`
+
+- `build_commands(environ=None)` → `(web_command, worker_command)`: Gunicorn defaults from
+  `GUNICORN_COMMAND` and `python -m app.worker`, overridable with `RENAMER_WEB_COMMAND` /
+  `RENAMER_WORKER_COMMAND` (shell-split).
+- `Supervisor(web_command, worker_command, shutdown_grace=30, poll_interval=1)`: `start()`, `running()`,
+  `stop(sig=SIGTERM)` (graceful, then kill), `request_stop()` as the signal handler, and `run()`, which
+  installs SIGTERM/SIGINT handlers, starts both children, returns `0` on a requested shutdown, and
+  otherwise stops the survivor and returns the failing child's code (a surprise `0` maps to `1`).
+- `open_local(url, timeout)` opens loopback URLs with an empty `ProxyHandler`, so `HTTP_PROXY` in the
+  environment cannot turn a healthy service into a failed probe.
+- `check_web(url=None, timeout=5, opener=None)` → `(ok, message)`, trying `http://[::1]:8080/healthz`
+  and then `http://127.0.0.1:8080/healthz` so an IPv4-only namespace still passes;
+  `healthcheck(cfg, settings, ...)` combines that with `worker.healthcheck`, so a healthy container means
+  both the UI answered and the worker heartbeat is fresh. CLI: `--healthcheck`, `--health-url`,
+  `--log-level`; the healthcheck exits 0/1.
+
 ## 5. Data model
 
 Five tables, all created in `db.SCHEMA`:
@@ -344,20 +368,28 @@ mode on a live install requires rematching ready jobs.
   `$TARGETPLATFORM` as redundant, so the amd64 pin lives in Compose `platforms` and the CI `build-push`
   step. Installs `ca-certificates` + `ffmpeg` + `tini` with apt lists removed, nonroot
   UID/GID built from build args, `/app` holds only `app/` and `LICENSE`, `USER` set in the image, entrypoint
-  through `tini`, default CMD is the Gunicorn factory command.
+  through `tini`, default CMD is `python -m app.supervisor` (override the child commands with
+  `RENAMER_WEB_COMMAND` / `RENAMER_WORKER_COMMAND`).
 - `docker-entrypoint.sh`: exits 1 as root, when `STATE_DIR` is missing, or when it is not writable; applies
   `UMASK`; `exec "$@"`.
-- Compose: read the four files rather than copying them into prose. The base file declares image, platform,
-  `pull_policy: always`, user, read-only root, dropped capabilities, `no-new-privileges`, tmpfs `/tmp`
-  (128 MiB), list-form environment, healthchecks (`/healthz` for web, `--healthcheck` for worker),
-  resource limits (web 1 CPU/512 MiB/256 PIDs, worker 2 CPU/1 GiB/512 PIDs), and the external network.
+- Compose: read the three files rather than copying them into prose.
+  `compose.yaml` is the default single-container stack: one service named `web` (hostname `tv-renamer-web`,
+  so a proxy upstream `tv-renamer-web:8080` stays valid), media and state mounted read-write,
+  healthcheck `python -m app.supervisor --healthcheck`, limits 3 CPU / 1536 MiB / 768 PIDs, `build:`
+  context included so `docker compose up --build` works without an override file.
+  `compose.split.yaml` keeps the two-service layout with read-only web media mounts and separate limits.
+  `compose.truenas.example.yaml` is the GUI example with `/mnt/POOL` placeholders and an absolute secrets
+  `env_file`. All three declare image, platform, `pull_policy: always`, explicit `user`, read-only root,
+  dropped capabilities, `no-new-privileges`, tmpfs `/tmp` (128 MiB), list-form environment, and the external
+  network. `OUTPUT_MODE` comes from the environment, so in-place mode needs no override file.
   Express the PID limit as `deploy.resources.limits.pids`, never as a top-level `pids_limit`: Compose v2
   normalises both into the same field and rejects the project with "can't set distinct values on
   'pids_limit' and 'deploy.resources.limits.pids'".
-  The in-place override re-declares both services' volumes so the library becomes read-only.
+  A missing `env_file` is fatal to `docker compose config`, which is why the TrueNAS example is not part of
+  the CI validation matrix.
 - `.github/workflows/build.yml`: `test` job installs requirements, runs `compileall`, the unit suite,
-  `sh -n`, `git diff --check`, and the three `docker compose config` combinations with dummy host paths and
-  a dummy `ENV_FILE`; `build` job builds `linux/amd64` with SBOM and `provenance: mode=max`, pushes on
+  `sh -n`, `git diff --check`, and `docker compose config` for `compose.yaml`, `compose.split.yaml`, and
+  `compose.yaml` with `OUTPUT_MODE=in_place`, using dummy host paths and a dummy `ENV_FILE`; `build` job builds `linux/amd64` with SBOM and `provenance: mode=max`, pushes on
   `main`/semver tags and weekly schedule, never on pull requests. Action majors verified on 2026-12-21:
   checkout v7, setup-python v7, buildx v4, login v4, metadata v6, build-push v7. Re-verify before changing.
 - GHCR package `ghcr.io/erikellsinger/tv-renamer`, published as `latest` on every push to `main` and as
@@ -392,6 +424,7 @@ Per-file coverage, so a new test goes in the right place:
 | `test_worker.py` | match then apply, snapshot isolation, per-file failure isolation, exclusions, leftover suppression, requeue on new titles, separate job per folder, undo history, matcher arguments, settings clamping, heartbeat, lock |
 | `test_recovery.py` | apply/undo crash windows, published/not-published/ambiguous evidence, legacy rows, idempotency, no automatic deletion |
 | `test_web.py` | fail-closed auth, `/healthz`, Basic auth, CSRF (including open mode), headers, 64 KiB limit, ready-only edits, settings validation, busy-state restrictions, season zero rendering, snapshot warnings |
+| `test_supervisor.py` | default and overridden child commands, child failure propagation, zero-exit mapping, stop/termination, web endpoint checks, IPv4 fallback, proxy independence, combined healthcheck, CLI healthcheck exit codes |
 
 Test conventions that matter:
 
@@ -406,11 +439,16 @@ Test conventions that matter:
 - CSRF helpers must issue a GET before reading `session["csrf_token"]` in a fresh test client.
 - Flask tests may skip only when Flask is genuinely absent (`importlib.util.find_spec`); CI installs it.
 
-Recorded results (2026-12-21, Python 3.12.14, Flask 3.1.3, Gunicorn 27.0.1): 212 tests, OK, no skips; the
+Recorded results (2026-12-21, Python 3.12.14, Flask 3.1.3, Gunicorn 27.0.1): 233 tests, OK, no skips; the
 cross-device copy test ran against `/dev/shm`; `compileall`, `sh -n`, `git diff --check`, and `pyflakes` are
 clean; `gunicorn --check-config "app.web:create_app()"` loads; a loopback Gunicorn run served `/healthz`
 (200), `/` (401 without credentials, 200 with) with the expected headers; `python -m app.worker
 --healthcheck` exited 1 without a heartbeat and 0 with a fresh one.
+
+The single-container path was also exercised directly: `python -m app.supervisor` started Gunicorn and
+the worker, `python -m app.supervisor --healthcheck` exited 0 reporting the web endpoint and a fresh
+heartbeat, `/healthz` returned 200 while `/` returned 401 without credentials and 200 with them, and
+SIGTERM stopped both children.
 
 CI has since verified what a local host could not (run `50898117596` on pull request #1): `docker compose
 config` for the base, build, and in-place combinations, and a `linux/amd64` image build with SBOM and
@@ -447,14 +485,15 @@ Still never claim, without running it: Nginx Proxy Manager and TLS, DNS/IPv6 pub
   publication, Jellyfin pickup, and any real-media run remain unverified.
 - Package visibility is unknown to this session (package API is refused), so the pull instructions stay
   conditional in `README.md`.
-- `compose.in-place.yaml` volume merging is validated only by `docker compose config` in CI; nobody has run
-  in-place mode against real media yet.
+- Single-container mode gives the web process write access to media; that is a deliberate trade for a
+  LAN-only deployment. Use `compose.split.yaml` when the boundary matters.
+- In-place mode is validated only by `docker compose config`; nobody has run it against real media yet.
 - Time-based behavior (settle windows, heartbeats) is unit-tested with injected `now`; no soak test exists.
 
 ## 11. Handover checklist
 
 - [ ] `main` CI green (test job, then build job).
-- [ ] 212 tests pass locally with the commands in section 8.
+- [ ] 233 tests pass locally with the commands in section 8.
 - [ ] `agents.md`, `README.md`, `SECURITY.md`, `THREAT_MODEL.md` still describe the code.
 - [ ] Secrets remain outside the repository: no `.env`, no `secret_key`, no `*.sqlite3`, no state files.
 - [ ] Advisories rechecked (Flask, Gunicorn, FFmpeg, base image, action majors) before publishing an image.

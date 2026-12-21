@@ -5,6 +5,10 @@ Jellyfin-style episodes, but only after you approve the plan. It watches your AR
 each title with `ffprobe`, matches titles to episodes from TVMaze or a local `metadata.json`, and moves
 files without ever overwriting an existing one.
 
+The default stack is **one container**: a supervisor runs the web UI and the background worker together.
+Everything is also available as two containers if you want the web process to keep read-only media
+mounts; see `compose.split.yaml`.
+
 - Full technical definition and handover notes: [agents.md](agents.md)
 - Security policy and deployment duties: [SECURITY.md](SECURITY.md)
 - Threat model and advisory status: [THREAT_MODEL.md](THREAT_MODEL.md)
@@ -15,7 +19,7 @@ files without ever overwriting an existing one.
 - A Linux Docker host with the Compose v2 plugin
 - An ARM TV inbox and a Jellyfin TV library
 - A state directory on local storage with hard-link support (not NFS or SMB)
-- A TLS reverse proxy; the app itself publishes no port
+- A LAN-only deployment: TV Renamer has no per-user accounts, so keep it off the public internet
 
 ## Setup
 
@@ -27,17 +31,15 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-Edit `.env` and set:
+Edit `.env`:
 
 | Variable | What to put there |
 | --- | --- |
 | `INCOMING_HOST_PATH` | Host path of the ARM TV inbox |
 | `LIBRARY_HOST_PATH` | Host path of the Jellyfin TV library |
 | `STATE_HOST_PATH` | Host directory for SQLite, keys, plans, and cache |
-| `RENAMER_USER`, `RENAMER_PASSWORD` | Long unique Basic-auth credentials |
-
-Keep `.env` root-owned, mode 0600, outside version control. Without both credentials the app returns
-503 on every page except `/healthz` by design.
+| `RENAMER_USER`, `RENAMER_PASSWORD` | Basic-auth credentials (still required on a LAN) |
+| `OUTPUT_MODE` | `library` (default) or `in_place` |
 
 If the GHCR package is private (new packages start private), log in once before pulling:
 
@@ -51,9 +53,21 @@ docker compose up -d
 docker compose ps
 ```
 
-Point your TLS proxy at `tv-renamer-web:8080` on the `tv-renamer` network, force HTTPS, and log in with
-the credentials above. With Nginx Proxy Manager, make sure it preserves the `Authorization` header and
-that you do not stack a second Basic-auth layer.
+The app publishes no host port. Reach it from the LAN through a TLS proxy on the `tv-renamer` network
+(upstream `tv-renamer-web:8080`), or add a `ports:` entry to `compose.yaml` if you terminate TLS
+elsewhere. Either way, keep the credentials set and do not forward the port from your router.
+
+To build locally instead of pulling:
+
+```sh
+docker compose up -d --build
+```
+
+Want the web process to keep read-only media mounts? Use the split stack:
+
+```sh
+docker compose -f compose.split.yaml up -d
+```
 
 ## Use it
 
@@ -65,16 +79,14 @@ that you do not stack a second Basic-auth layer.
 4. Run a Jellyfin library scan — TV Renamer never calls the Jellyfin API.
 5. If something is wrong, Undo restores the original paths for that run.
 
-Conflicts are handled with `skip` (default) or `suffix` (`Show S01E01 - Title (1).mkv`); both are set in
-Settings. In-place renaming and the TrueNAS example are covered by `compose.in-place.yaml` and
-`compose.truenas.example.yaml`.
+Conflicts are handled with `skip` (default) or `suffix` (`Show S01E01 - Title (1).mkv`), set in Settings.
 
 ## Operate it
 
 - **Update:** `docker compose pull && docker compose up -d`. Images rebuild weekly from the rolling base.
 - **Back up:** incoming media, the Jellyfin library, and `STATE_HOST_PATH`, independently.
-- **Health:** `docker compose ps`, plus `/healthz` (reports worker heartbeat age) and the container logs
-  (`docker compose logs -f worker`).
+- **Health:** `docker compose ps`, `/healthz` (reports web status and worker heartbeat age), and
+  `docker compose logs -f`.
 - **Stuck or failed:** look for `cleanup_failed`, `ambiguous`, or `interrupted` rows on the job page.
   They mean the filesystem disagrees with the journal and want a human; do not delete files to clear them.
 
@@ -84,7 +96,8 @@ Settings. In-place renaming and the TrueNAS example are covered by `compose.in-p
 | --- | --- |
 | Every page returns 503 | `RENAMER_USER` or `RENAMER_PASSWORD` missing |
 | 401 loop behind the proxy | Proxy overriding `Authorization`, or wrong credentials |
-| Worker container unhealthy | No heartbeat within matcher timeout + scan intervals; check logs |
+| Container unhealthy | `/healthz` or the worker heartbeat failed; check logs for which |
+| `docker compose pull` gives 401 | Private GHCR package, run `docker login ghcr.io` |
 | Job stuck in `probing` | Matcher still running (up to `matcher_timeout`), or ffprobe hanging |
 | Files not moving | Job not approved, or every target already exists (conflict policy `skip`) |
 | Nothing appears at all | Inbox path wrong, or titles do not match `_tNN.mkv|mp4|m4v|ts` |
@@ -94,8 +107,8 @@ Settings. In-place renaming and the TrueNAS example are covered by `compose.in-p
 ```sh
 python3 -m pip install -r requirements.txt
 python3 -m compileall -q app tests
-python3 -m unittest discover -s tests   # 212 tests, fake ffprobe, no Docker needed
+python3 -m unittest discover -s tests   # 233 tests, fake ffprobe, no Docker needed
 sh -n docker-entrypoint.sh
 ```
 
-Details on architecture, invariants, and what still needs verification are in [agents.md](agents.md).
+Architecture, invariants, and what still needs verification are in [agents.md](agents.md).

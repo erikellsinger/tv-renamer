@@ -1,0 +1,122 @@
+name: tv-renamer
+
+x-renamer: &renamer
+  image: ${RENAMER_IMAGE:-ghcr.io/erikellsinger/tv-renamer:latest}
+  platform: linux/amd64
+  pull_policy: always
+  build:
+    context: .
+    dockerfile: Dockerfile
+    platforms:
+      - linux/amd64
+  user: "${RENAMER_UID:-10001}:${RENAMER_GID:-10001}"
+  restart: unless-stopped
+  read_only: true
+  init: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+  tmpfs:
+    - /tmp:size=128m,mode=1777
+  networks:
+    - tv-renamer
+  env_file:
+    - ${ENV_FILE:-.env}
+  environment:
+    - TZ=${TZ:-Europe/Stockholm}
+    - STATE_DIR=/state
+    - DB_PATH=/state/renamer.sqlite3
+    - UMASK=002
+    - RENAMER_PROXY_FIX=${RENAMER_PROXY_FIX:-1}
+    - RENAMER_SECURE_COOKIES=${RENAMER_SECURE_COOKIES:-1}
+    - RENAMER_ALLOW_UNAUTHENTICATED=${RENAMER_ALLOW_UNAUTHENTICATED:-0}
+    - OUTPUT_MODE=${OUTPUT_MODE:-library}
+
+services:
+  web:
+    <<: *renamer
+    container_name: tv-renamer-web
+    hostname: tv-renamer-web
+    command:
+      - gunicorn
+      - --bind=[::]:8080
+      - --workers=1
+      - --threads=4
+      - --timeout=120
+      - --graceful-timeout=30
+      - --max-requests=1000
+      - --max-requests-jitter=100
+      - --access-logfile=-
+      - --error-logfile=-
+      - --log-level=info
+      - app.web:create_app()
+    volumes:
+      - type: bind
+        source: ${INCOMING_HOST_PATH:?set INCOMING_HOST_PATH}
+        target: /incoming/tv
+        read_only: true
+      - type: bind
+        source: ${LIBRARY_HOST_PATH:?set LIBRARY_HOST_PATH}
+        target: /library/tv
+        read_only: true
+      - type: bind
+        source: ${STATE_HOST_PATH:?set STATE_HOST_PATH}
+        target: /state
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://[::1]:8080/healthz', timeout=5).read()
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 512M
+          pids: 256
+
+  worker:
+    <<: *renamer
+    container_name: tv-renamer-worker
+    hostname: tv-renamer-worker
+    command:
+      - python
+      - -m
+      - app.worker
+    volumes:
+      - type: bind
+        source: ${INCOMING_HOST_PATH:?set INCOMING_HOST_PATH}
+        target: /incoming/tv
+      - type: bind
+        source: ${LIBRARY_HOST_PATH:?set LIBRARY_HOST_PATH}
+        target: /library/tv
+      - type: bind
+        source: ${STATE_HOST_PATH:?set STATE_HOST_PATH}
+        target: /state
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -m
+        - app.worker
+        - --healthcheck
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1G
+          pids: 512
+
+networks:
+  tv-renamer:
+    external: true
+    name: tv-renamer
