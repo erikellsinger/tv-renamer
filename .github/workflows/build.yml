@@ -47,8 +47,8 @@ jobs:
         run: |
           printf 'RENAMER_USER=dummy-user\nRENAMER_PASSWORD=dummy-password\n' > "$ENV_FILE"
           docker compose -f compose.yaml config --quiet
-          docker compose -f compose.yaml -f compose.build.yaml config --quiet
-          docker compose -f compose.yaml -f compose.in-place.yaml config --quiet
+          docker compose -f compose.split.yaml config --quiet
+          OUTPUT_MODE=in_place docker compose -f compose.yaml config --quiet
 
   build:
     name: build linux/amd64 image

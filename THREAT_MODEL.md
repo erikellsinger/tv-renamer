@@ -19,8 +19,11 @@ checks named below.
 
 Trust boundaries:
 
-1. Internet -> TLS reverse proxy -> `web` (untrusted input: HTTP requests, Basic credentials, CSRF
-   tokens).
+1. LAN (assumed: no public exposure) -> published host port `8080` and/or an optional TLS reverse proxy ->
+   `web` (untrusted input: HTTP requests, Basic credentials, CSRF tokens). Publishing this service to the
+   internet is out of scope for the current design; it has no per-user accounts and no rate limiting, and
+   over plain HTTP the session cookie and Basic credentials travel in clear on the LAN unless a proxy
+   adds TLS.
 2. Internet -> `matcher` (untrusted input: TVMaze JSON; trusted input: local media files).
 3. Host media -> `worker` -> library (untrusted input: file contents parsed by native `ffprobe`).
 4. `web` <-> SQLite <-> `worker` (shared-write boundary inside one host).
@@ -36,10 +39,12 @@ Trust boundaries:
   and only the worker performs file operations. Approval is a single state transition; a stolen
   session can approve plans but cannot choose arbitrary targets, because targets come from the stored
   plan and are validated against the configured roots.
-- **Who can write media.** Only the worker mounts media read-write, and every write goes through the
-  no-overwrite publisher. The `web` process holds media read-only, so a compromised web process cannot
-  write media directly — but it can edit plans in SQLite and ask the worker to perform them. That is
-  the main privilege escalation inside this design.
+- **Who can write media.** Every write from the app goes through the no-overwrite publisher. In the
+  default single-container mode both processes share read-write media mounts, so a compromised web
+  process can write media directly as well as edit plans in SQLite to ask the worker for moves; the
+  deployment assumes a LAN-only network for that reason. In the split mode (`compose.split.yaml`) the
+  `web` service holds media read-only, so the web process can only queue work through SQLite — that is the
+  stricter posture, and the reason the split file is kept.
 - **Who can influence `ffprobe` and metadata parsing.** Anyone who can drop a file into the ARM inbox,
   and any local change to `metadata.json`, plus TVMaze responses. `ffprobe` runs with
   `-protocol_whitelist file,pipe`, a hard per-file timeout, killed process groups, and CPU/memory/PID
@@ -162,9 +167,10 @@ Mitigations in place:
   networks that still requires CSRF tokens.
 - HttpOnly, SameSite=Lax, Secure-by-default session cookies; ProxyFix limited to the configured hop
   count; 64 KiB body limit; security headers and CSP including `frame-ancestors 'none'`.
-- Read-only media mounts for `web`, read-write media mounts for `worker` only, no published ports,
-  external dedicated network, `cap_drop: ALL`, `no-new-privileges`, read-only root filesystems, tmpfs
-  `/tmp`, resource limits, no Docker socket.
+- Read-only media mounts for `web` and read-write only for `worker` in the split topology; read-write
+  for both in the default single container. One published LAN port (`8080`, configurable, meant to be
+  dropped or bound to loopback behind a proxy), external dedicated network, `cap_drop: ALL`,
+  `no-new-privileges`, read-only root filesystems, tmpfs `/tmp`, resource limits, no Docker socket.
 - No-overwrite publication with atomic hard links, suffix allocation that is race-safe, SHA-256
   verified copies, fsync of file and directory, and refusal to use `os.replace` on an existing
   target.
@@ -190,7 +196,8 @@ Monitoring checklist:
 ## Residual risk
 
 - A compromised `web` process can alter the shared SQLite queue and ask the worker to perform approved
-  operations. SQLite has no per-process authorization boundary.
+  operations. SQLite has no per-process authorization boundary. In the default single-container mode it
+  also inherits the container's read-write media mounts.
 - FFmpeg/ffprobe parsing of malicious media remains a native-code risk; timeouts and limits address
   availability, not memory safety.
 - No built-in account system, no full rate limiting, no malware scanning, and no multi-tenant
