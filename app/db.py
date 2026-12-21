@@ -114,6 +114,8 @@ CREATE TABLE IF NOT EXISTS actions (
     operation TEXT NOT NULL,
     source_path TEXT NOT NULL,
     target_path TEXT NOT NULL,
+    filename TEXT,
+    size INTEGER,
     status TEXT NOT NULL DEFAULT 'interrupted',
     message TEXT,
     run INTEGER NOT NULL DEFAULT 1,
@@ -165,6 +167,7 @@ class Database:
             conn.execute("PRAGMA foreign_keys=ON")
             conn.execute("PRAGMA busy_timeout=30000")
             conn.executescript(SCHEMA)
+            _add_missing_action_columns(conn)
             self._conn = conn
         return self._conn
 
@@ -419,13 +422,16 @@ class Database:
         parent_action_id=None,
         status="interrupted",
         run=1,
+        filename=None,
+        size=None,
     ):
         if operation not in ACTION_OPERATIONS:
             raise ValueError(f"unknown operation {operation!r}")
         now = utcnow()
         cursor = self.connect().execute(
             "INSERT INTO actions(job_id, file_id, parent_action_id, operation, source_path, target_path, "
-            "status, run, created_at, updated_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "filename, size, status, run, created_at, updated_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 job_id,
                 file_id,
@@ -433,6 +439,8 @@ class Database:
                 operation,
                 str(source_path),
                 str(target_path),
+                filename,
+                None if size is None else int(size),
                 status,
                 int(run),
                 now,
@@ -505,6 +513,19 @@ class Database:
     def clear_exclusions(self, job_id):
         cursor = self.connect().execute("DELETE FROM exclusions WHERE job_id = ?", (job_id,))
         return cursor.rowcount
+
+
+ACTION_COLUMN_MIGRATIONS = ("filename TEXT", "size INTEGER")
+
+
+def _add_missing_action_columns(conn):
+    """Add journal columns that a database created by an older release lacks."""
+
+    existing = {row["name"] for row in conn.execute("PRAGMA table_info(actions)")}
+    for definition in ACTION_COLUMN_MIGRATIONS:
+        name = definition.split()[0]
+        if name not in existing:
+            conn.execute(f"ALTER TABLE actions ADD COLUMN {definition}")
 
 
 def _dumps(value):

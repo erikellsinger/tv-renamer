@@ -700,6 +700,100 @@ class CliTests(MatcherTestCase):
         )
         self.assertIn("timed out", completed.stderr)
 
+    def test_path_context_supplies_the_season_and_year(self):
+        season_two = self.incoming / "Show (2020)" / "Season 02"
+        media = self.write_media("Show (2020)/Season 02/Movie_t01.mkv", 46)
+        metadata = self.write_metadata(
+            {
+                "show": "Show",
+                "episodes": [
+                    {"number": 1, "title": "Pilot", "runtime": 46},
+                    {"number": 2, "title": "Second", "runtime": 45},
+                ],
+            }
+        )
+        os.environ.update(self.env())
+        try:
+            plan = matcher.build_plan(
+                self.options(
+                    input=str(season_two),
+                    season=None,
+                    metadata=str(metadata),
+                    path_context=["Show (2020)"],
+                )
+            )
+        finally:
+            for key in ("FAKE_FFPROBE_MAP", "FAKE_FFPROBE_ARGS"):
+                os.environ.pop(key, None)
+        self.assertEqual(plan["season"], 2)
+        self.assertEqual(plan["year"], 2020)
+        self.assertFalse(any("planning season 1" in warning for warning in plan["warnings"]))
+        target = Path(plan["entries"][0]["target"])
+        self.assertEqual(target.parent, self.library / "Show (2020)" / "Season 02")
+        self.assertEqual(plan["entries"][0]["status"], "matched")
+        self.assertEqual(plan["entries"][0]["episode"], 1)
+        self.assertEqual(media.name, "Movie_t01.mkv")
+
+    def test_input_root_name_supplies_the_year(self):
+        show_folder = self.incoming / "Show (2020)"
+        self.write_media("Show (2020)/Movie_t01.mkv", 46)
+        os.environ.update(self.env())
+        try:
+            plan = matcher.build_plan(
+                self.options(input=str(show_folder), season=None, metadata=str(self.two_episode_metadata()))
+            )
+        finally:
+            for key in ("FAKE_FFPROBE_MAP", "FAKE_FFPROBE_ARGS"):
+                os.environ.pop(key, None)
+        self.assertEqual(plan["year"], 2020)
+        self.assertEqual(Path(plan["entries"][0]["target"]).parent.parent.name, "Show (2020)")
+
+    def test_metadata_year_fills_in_a_missing_path_year(self):
+        self.write_media("Show/Disc1/Movie_t01.mkv", 46)
+        metadata = self.write_metadata(
+            {
+                "show": "Show",
+                "season": 1,
+                "year": 1999,
+                "episodes": [{"number": 1, "title": "Pilot", "runtime": 46}],
+            }
+        )
+        os.environ.update(self.env())
+        try:
+            plan = matcher.build_plan(self.options(metadata=str(metadata), year=None))
+        finally:
+            for key in ("FAKE_FFPROBE_MAP", "FAKE_FFPROBE_ARGS"):
+                os.environ.pop(key, None)
+        self.assertEqual(plan["year"], 1999)
+        self.assertEqual(Path(plan["entries"][0]["target"]).parent.parent.name, "Show (1999)")
+
+    def test_tvmaze_year_comes_from_the_premiered_date(self):
+        payload = {
+            "name": "Show",
+            "premiered": "2019-05-06",
+            "_embedded": {"episodes": [{"number": 1, "season": 1, "name": "Pilot", "runtime": 46}]},
+        }
+        converted = matcher.tvmaze_payload_to_metadata(payload, 1, "Show")
+        self.assertEqual(converted["year"], 2019)
+        self.assertEqual(matcher.metadata_from_payload(converted, 1, "tvmaze").year, 2019)
+
+    def test_defaulting_the_season_warns(self):
+        self.write_media("Show/Disc1/Movie_t01.mkv", 46)
+        metadata = self.write_metadata(
+            {
+                "show": "Show",
+                "episodes": [{"number": 1, "title": "Pilot", "runtime": 46}],
+            }
+        )
+        os.environ.update(self.env())
+        try:
+            plan = matcher.build_plan(self.options(season=None, metadata=str(metadata)))
+        finally:
+            for key in ("FAKE_FFPROBE_MAP", "FAKE_FFPROBE_ARGS"):
+                os.environ.pop(key, None)
+        self.assertEqual(plan["season"], 1)
+        self.assertTrue(any("planning season 1" in warning for warning in plan["warnings"]))
+
     def test_in_place_mode_renames_beside_the_source(self):
         media = self.write_media("Show/Disc1/Movie_t01.mkv", 46)
         metadata = self.two_episode_metadata()

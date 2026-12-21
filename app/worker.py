@@ -107,6 +107,18 @@ def heartbeat_tolerance(settings):
     )
 
 
+def path_context(incoming_root, source_path):
+    """Return the folder names between the incoming root and a job root, outermost first."""
+
+    if not incoming_root or not source_path:
+        return ()
+    try:
+        relative = Path(source_path).relative_to(Path(incoming_root))
+    except ValueError:
+        return ()
+    return relative.parts[:-1]
+
+
 def build_matcher_command(
     settings,
     source_path,
@@ -154,6 +166,8 @@ def build_matcher_command(
         command += ["--cache-dir", str(settings["cache_dir"])]
     if settings and settings.get("probe_bin"):
         command += ["--probe-bin", str(settings["probe_bin"])]
+    for part in path_context(clean.get("incoming_root"), source_path):
+        command += ["--path-context", str(part)]
     metadata = overrides.get("metadata") or (settings or {}).get("metadata_path")
     if metadata:
         command += ["--metadata", str(metadata)]
@@ -168,6 +182,27 @@ def build_matcher_command(
     for argument in extra_arguments or []:
         command.append(str(argument))
     return command
+
+
+def _size_or_none(path):
+    try:
+        return Path(path).stat().st_size
+    except OSError:
+        return None
+
+
+def _target_replaced(action):
+    """Return a message when the renamed file no longer looks like the one that was applied."""
+
+    expected = action.get("size")
+    if expected is None:
+        return None
+    actual = _size_or_none(action.get("target_path") or "")
+    if actual is None:
+        return None
+    if int(actual) != int(expected):
+        return f"renamed file changed size since apply ({expected} -> {actual} bytes); review before undoing"
+    return None
 
 
 def write_heartbeat(path, payload):
@@ -519,6 +554,8 @@ class Worker:
                     file_id=record["id"],
                     status="moving" if same_device else "copying",
                     run=job["run"],
+                    filename=record["filename"],
+                    size=_size_or_none(record["source_path"]),
                 )
                 self.db.update_file(
                     record["id"], status="moving" if same_device else "copying", message="in progress"
@@ -603,9 +640,18 @@ class Worker:
                     parent_action_id=action["id"],
                     status="moving",
                     run=job["run"],
+                    filename=action.get("filename"),
+                    size=action.get("size"),
                 )
                 if action["file_id"]:
                     self.db.update_file(action["file_id"], status="moving", message="undo in progress")
+                replaced = _target_replaced(action)
+                if replaced:
+                    self.db.finish_action(undo_id, "ambiguous", message=replaced)
+                    if action["file_id"]:
+                        self.db.update_file(action["file_id"], status="cleanup_failed", message=replaced)
+                    problems += 1
+                    continue
                 result = apply_module.undo_move(
                     action["source_path"], action["target_path"], target_root=job["source_path"]
                 )
@@ -642,7 +688,12 @@ class Worker:
         status = "undone" if undone and not problems else ("partial" if undone else "failed")
         if not actions:
             status = "undone"
-        self.db.transition(job["id"], "undoing", status)
+        self.db.transition(
+            job["id"],
+            "undoing",
+            status,
+            remaining_fingerprint=scanner.fingerprint(job["source_path"]),
+        )
         logger.info("job %s undo %s: %s restored, %s problem(s)", job["id"], status, undone, problems)
         return True
 

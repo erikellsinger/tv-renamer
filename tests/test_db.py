@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -335,6 +336,49 @@ class SchemaTests(DatabaseTestCase):
         self.assertIn("idx_actions_parent", indexes)
         tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         self.assertTrue({"settings", "jobs", "files", "actions", "exclusions"} <= tables)
+
+    def test_journal_action_records_the_file_and_size(self):
+        job_id = self.make_ready()
+        action_id = self.db.journal_action(
+            job_id,
+            "apply",
+            "/incoming/tv/Show/Disc1/Movie_t01.mkv",
+            "/library/tv/Show (2020)/Season 01/Show S01E01 - Pilot.mkv",
+            status="moving",
+            filename="Movie_t01.mkv",
+            size=4096,
+        )
+        action = self.db.get_action(action_id)
+        self.assertEqual(action["filename"], "Movie_t01.mkv")
+        self.assertEqual(action["size"], 4096)
+
+    def test_legacy_actions_table_gains_the_new_columns(self):
+        legacy = Path(self._tmp.name) / "legacy.sqlite3"
+        conn = sqlite3.connect(legacy)
+        conn.executescript(
+            """
+            CREATE TABLE actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id INTEGER NOT NULL,
+                file_id INTEGER,
+                parent_action_id INTEGER,
+                operation TEXT NOT NULL,
+                source_path TEXT NOT NULL,
+                target_path TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'interrupted',
+                message TEXT,
+                run INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            """
+        )
+        conn.commit()
+        conn.close()
+        database = Database(legacy)
+        columns = {row["name"] for row in database.connect().execute("PRAGMA table_info(actions)")}
+        self.assertTrue({"filename", "size"} <= columns, columns)
+        database.close()
 
     def test_plan_json_round_trips(self):
         job_id = self.make_ready(plan={"entries": [{"source": "x", "status": "matched"}]})

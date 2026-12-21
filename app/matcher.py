@@ -119,6 +119,7 @@ class Metadata:
     discs: dict = field(default_factory=dict)
     show_runtime: float | None = None
     source: str = "none"
+    year: int | None = None
 
 
 class Deadline:
@@ -401,7 +402,27 @@ def metadata_from_payload(payload, fallback_season, source):
         discs=discs,
         show_runtime=show_runtime,
         source=source,
+        year=metadata_year(payload),
     )
+
+
+def metadata_year(payload):
+    """Return the show year from an explicit ``year`` or TVMaze's ``premiered`` date."""
+
+    raw = payload.get("year")
+    if raw is not None:
+        try:
+            value = int(raw)
+        except (TypeError, ValueError):
+            value = None
+        if value is not None and 1900 <= value <= 2999:
+            return value
+    premiered = payload.get("premiered")
+    if isinstance(premiered, str):
+        match = YEAR_PATTERN.search(premiered)
+        if match:
+            return int(match.group(1))
+    return None
 
 
 def season_episodes(metadata, season):
@@ -548,6 +569,7 @@ def tvmaze_payload_to_metadata(payload, season, show_name):
         "season": season,
         "episodes": episodes,
         "runtime": payload.get("averageRuntime") or payload.get("runtime"),
+        "year": metadata_year(payload),
     }
 
 
@@ -782,9 +804,11 @@ def build_plan(options):
     if not discovered:
         warnings.append(f"no title files found under {input_root}")
 
+    context = tuple(str(part) for part in options.get("path_context") or () if str(part))
+    chain = (*context, input_root.name)
     entries = []
     for path, parents in discovered:
-        info = parse_show_info(path.name, parents)
+        info = parse_show_info(path.name, (*chain, *parents))
         entries.append(
             {
                 "source": str(path),
@@ -845,8 +869,16 @@ def build_plan(options):
             if entry["season"] is not None:
                 season = entry["season"]
                 break
+    if season is None and metadata.episodes:
+        declared = {episode.season for episode in metadata.episodes if episode.season is not None}
+        if len(declared) == 1:
+            season = declared.pop()
     if season is None:
         season = 1
+        warnings.append(
+            "no season in the metadata or the input path; planning season 1 (pass --season or keep a "
+            "season folder in the path)"
+        )
     if metadata.season is not None and options.get("season") is not None and int(metadata.season) != int(
         options["season"]
     ):
@@ -858,6 +890,8 @@ def build_plan(options):
     episodes, _fallback_runtime = fill_missing_runtimes(metadata, episodes, warnings)
 
     year = options.get("year")
+    if year is None:
+        year = metadata.year
     if year is None:
         for entry in entries:
             if entry["year"] is not None:
@@ -1175,6 +1209,12 @@ def build_parser():
     parser.add_argument("--season", type=int, default=None, help="season number override")
     parser.add_argument("--metadata", default=None, help="local metadata JSON file")
     parser.add_argument("--exclude-file", action="append", default=[], help="title file to exclude (repeatable)")
+    parser.add_argument(
+        "--path-context",
+        action="append",
+        default=None,
+        help="folder name above --input, outermost first, used for show/year/season parsing (repeatable)",
+    )
     parser.add_argument("--arm-only", action="store_true", help="only consider ARM title files")
     parser.add_argument("--output-mode", choices=("library", "in_place"), default="library")
     parser.add_argument("--library-root", default="/library/tv")
@@ -1205,6 +1245,7 @@ def main(argv=None):
         "season": args.season,
         "metadata": args.metadata,
         "exclude_files": args.exclude_file,
+        "path_context": args.path_context or [],
         "arm_only": args.arm_only,
         "output_mode": args.output_mode,
         "library_root": args.library_root,
