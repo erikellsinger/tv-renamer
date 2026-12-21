@@ -67,7 +67,7 @@ services:
         limits:
           cpus: "1.0"
           memory: 512M
-    pids_limit: 256
+          pids: 256
 
   worker:
     image: ghcr.io/erikellsinger/tv-renamer:latest
@@ -125,7 +125,7 @@ services:
         limits:
           cpus: "2.0"
           memory: 1G
-    pids_limit: 512
+          pids: 512
 
 networks:
   tv-renamer:

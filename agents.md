@@ -349,6 +349,9 @@ mode on a live install requires rematching ready jobs.
   `pull_policy: always`, user, read-only root, dropped capabilities, `no-new-privileges`, tmpfs `/tmp`
   (128 MiB), list-form environment, healthchecks (`/healthz` for web, `--healthcheck` for worker),
   resource limits (web 1 CPU/512 MiB/256 PIDs, worker 2 CPU/1 GiB/512 PIDs), and the external network.
+  Express the PID limit as `deploy.resources.limits.pids`, never as a top-level `pids_limit`: Compose v2
+  normalises both into the same field and rejects the project with "can't set distinct values on
+  'pids_limit' and 'deploy.resources.limits.pids'".
   The in-place override re-declares both services' volumes so the library becomes read-only.
 - `.github/workflows/build.yml`: `test` job installs requirements, runs `compileall`, the unit suite,
   `sh -n`, `git diff --check`, and the three `docker compose config` combinations with dummy host paths and
