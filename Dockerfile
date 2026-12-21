@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM --platform=linux/amd64 python:3-slim
+FROM --platform=$TARGETPLATFORM python:3-slim
 
 ARG RENAMER_UID=10001
 ARG RENAMER_GID=10001
