@@ -331,8 +331,6 @@ def create_app(cfg=None, database=None):
             return redirect(url_for("job_detail", job_id=job["id"]))
 
         if store().set_file_episode(file_id, season, episode, title, target):
-            if record["status"] == "unmatched":
-                store().update_file(file_id, status="pending")
             flash("Episode updated.")
             duplicate = any(
                 other.get("id") != file_id and other.get("target_path") == target

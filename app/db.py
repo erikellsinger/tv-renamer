@@ -391,12 +391,17 @@ class Database:
         return cursor.rowcount > 0
 
     def set_file_episode(self, file_id, season, episode, episode_title=None, target_path=None):
-        """Edit an episode only while the parent job is ready."""
+        """Edit an episode only while the parent job is ready.
+
+        A manually assigned file leaves ``unmatched`` for ``pending`` in the same guarded statement, so the
+        flip cannot land after the job left ``ready``.
+        """
 
         now = utcnow()
         cursor = self.connect().execute(
             "UPDATE files SET season = ?, episode = ?, episode_title = COALESCE(?, episode_title), "
-            "target_path = COALESCE(?, target_path), updated_at = ? "
+            "target_path = COALESCE(?, target_path), updated_at = ?, "
+            "status = CASE WHEN status = 'unmatched' THEN 'pending' ELSE status END "
             "WHERE id = ? AND job_id IN (SELECT id FROM jobs WHERE status = 'ready')",
             (season, episode, episode_title, target_path, now, file_id),
         )
