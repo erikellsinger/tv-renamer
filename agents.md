@@ -408,9 +408,13 @@ clean; `gunicorn --check-config "app.web:create_app()"` loads; a loopback Gunico
 (200), `/` (401 without credentials, 200 with) with the expected headers; `python -m app.worker
 --healthcheck` exited 1 without a heartbeat and 0 with a fresh one.
 
-Never claim, without running it: `docker compose config`, `docker build`, GHCR publication, Nginx Proxy
-Manager, DNS/IPv6, real `ffmpeg`/`ffprobe` media parsing, or Jellyfin scans. The fake-ffprobe tests are not
-media-parser tests.
+CI has since verified what a local host could not (run `50898117596` on pull request #1): `docker compose
+config` for the base, build, and in-place combinations, and a `linux/amd64` image build with SBOM and
+provenance, both green with no build annotations.
+
+Still never claim, without running it: GHCR publication (pull-request builds skip the push), Nginx Proxy
+Manager, DNS/IPv6 publication, real `ffmpeg`/`ffprobe` media parsing, or Jellyfin scans. The fake-ffprobe
+tests are not media-parser tests.
 
 ## 9. Making a change
 
@@ -433,8 +437,8 @@ media-parser tests.
 - FFmpeg/ffprobe parse untrusted media in native code. Timeouts and limits address availability only. The
   Debian package version inside a built image has not been verified against the 2026 FFmpeg advisories.
 - No automated handling of `cleanup_failed`/`ambiguous` rows: they are intentionally manual.
-- Untested in a container during reconstruction: Compose interpolation, image build, GHCR push, dual-stack
-  publication, and Jellyfin pickup. The CI workflow performs the first two on every push.
+- Compose interpolation and the amd64 image build are now verified by CI; GHCR publication, dual-stack
+  publication, Jellyfin pickup, and any real-media run remain unverified.
 - `compose.in-place.yaml` volume merging is validated only by `docker compose config` in CI; nobody has run
   in-place mode against real media yet.
 - Time-based behavior (settle windows, heartbeats) is unit-tested with injected `now`; no soak test exists.
