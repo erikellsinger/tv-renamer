@@ -360,8 +360,12 @@ mode on a live install requires rematching ready jobs.
   a dummy `ENV_FILE`; `build` job builds `linux/amd64` with SBOM and `provenance: mode=max`, pushes on
   `main`/semver tags and weekly schedule, never on pull requests. Action majors verified on 2026-12-21:
   checkout v7, setup-python v7, buildx v4, login v4, metadata v6, build-push v7. Re-verify before changing.
-- GHCR package `ghcr.io/erikellsinger/tv-renamer`. The first package may be private; changing visibility or
-  registry credentials is deployment work that needs explicit authorization.
+- GHCR package `ghcr.io/erikellsinger/tv-renamer`, published as `latest` on every push to `main` and as
+  `X`, `X.Y`, `X.Y.Z` on semver tags (main run `50899452586` published it for the first time). A new package
+  starts private, so consumers may need `docker login ghcr.io` first. The session that wrote this cannot read
+  package metadata (`Resource not accessible by integration`), so record visibility from the maintainer, not
+  from a token. Changing visibility or registry credentials is deployment work that needs explicit
+  authorization.
 
 ## 8. Testing
 
@@ -412,9 +416,11 @@ CI has since verified what a local host could not (run `50898117596` on pull req
 config` for the base, build, and in-place combinations, and a `linux/amd64` image build with SBOM and
 provenance, both green with no build annotations.
 
-Still never claim, without running it: GHCR publication (pull-request builds skip the push), Nginx Proxy
-Manager, DNS/IPv6 publication, real `ffmpeg`/`ffprobe` media parsing, or Jellyfin scans. The fake-ffprobe
-tests are not media-parser tests.
+The first push to `main` after the merge (run `50899452586`) also completed the GHCR login, metadata, and
+push steps, so `ghcr.io/erikellsinger/tv-renamer:latest` now exists.
+
+Still never claim, without running it: Nginx Proxy Manager and TLS, DNS/IPv6 publication, real
+`ffmpeg`/`ffprobe` media parsing, or Jellyfin scans. The fake-ffprobe tests are not media-parser tests.
 
 ## 9. Making a change
 
@@ -437,8 +443,10 @@ tests are not media-parser tests.
 - FFmpeg/ffprobe parse untrusted media in native code. Timeouts and limits address availability only. The
   Debian package version inside a built image has not been verified against the 2026 FFmpeg advisories.
 - No automated handling of `cleanup_failed`/`ambiguous` rows: they are intentionally manual.
-- Compose interpolation and the amd64 image build are now verified by CI; GHCR publication, dual-stack
+- Compose interpolation, the amd64 image build, and GHCR publication are verified by CI; dual-stack
   publication, Jellyfin pickup, and any real-media run remain unverified.
+- Package visibility is unknown to this session (package API is refused), so the pull instructions stay
+  conditional in `README.md`.
 - `compose.in-place.yaml` volume merging is validated only by `docker compose config` in CI; nobody has run
   in-place mode against real media yet.
 - Time-based behavior (settle windows, heartbeats) is unit-tested with injected `now`; no soak test exists.

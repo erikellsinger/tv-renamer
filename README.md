@@ -39,6 +39,12 @@ Edit `.env` and set:
 Keep `.env` root-owned, mode 0600, outside version control. Without both credentials the app returns
 503 on every page except `/healthz` by design.
 
+If the GHCR package is private (new packages start private), log in once before pulling:
+
+```sh
+echo "<your-github-token>" | docker login ghcr.io -u <your-github-user> --password-stdin
+```
+
 ```sh
 docker compose pull
 docker compose up -d
