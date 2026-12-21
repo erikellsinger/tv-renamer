@@ -273,6 +273,18 @@ class CacheTests(MatcherTestCase):
         self.assertTrue(any("stale cache" in warning for warning in warnings))
         self.assertEqual(payload["name"], "Show")
 
+    def test_show_name_is_fully_quoted_in_the_url(self):
+        calls = []
+
+        def http_get(url, timeout):
+            calls.append(url)
+            return self.payload()
+
+        matcher.fetch_tvmaze("a/b?c#d", self.cache, ttl=3600, http_get=http_get, now=1_000_000)
+        self.assertEqual(len(calls), 1)
+        query = calls[0].split("q=", 1)[1].split("&", 1)[0]
+        self.assertEqual(query, "a%2Fb%3Fc%23d")
+
     def test_missing_cache_and_dead_network_raises(self):
         def failing(url, timeout):
             raise OSError("network down")

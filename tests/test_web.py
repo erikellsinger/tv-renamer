@@ -342,6 +342,12 @@ class FileEditTests(WebTestCase):
         self.post(f"/files/{file['id']}/episode", {"season": "abc", "episode": "2"})
         self.assertEqual(self.db.get_file(file["id"])["episode"], 5)
 
+    def test_episode_values_with_digit_separators_are_rejected(self):
+        job, file = self.make_ready_job()
+        response = self.post(f"/files/{file['id']}/episode", {"season": "1_0", "episode": "2"})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.db.get_file(file["id"])["episode"], 5)
+
     def test_missing_file_is_404(self):
         self.assertEqual(self.post("/files/9999/episode", {"season": "1", "episode": "1"}).status_code, 404)
 
@@ -454,6 +460,20 @@ class SettingsValidationTests(WebTestCase):
         form["library_root"] = "/does/not/exist"
         self.post("/settings", form)
         self.assertEqual(self.db.get_settings(), before)
+
+    def test_unchecked_season_folders_checkbox_saves_zero(self):
+        form = self.base_form()
+        del form["create_season_folders"]
+        response = self.post("/settings", form)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.db.get_settings()["create_season_folders"], "0")
+
+    def test_digit_separator_numbers_are_rejected(self):
+        form = self.base_form()
+        form["max_cost"] = "1_0"
+        response = self.post("/settings", form)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn(b"max_cost must be a number", response.data)
 
 
 if __name__ == "__main__":

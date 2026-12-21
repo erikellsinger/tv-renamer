@@ -11,6 +11,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import secrets
 import time
 from pathlib import Path
@@ -32,6 +33,8 @@ from . import db as db_module
 from . import naming
 
 MAX_BODY_BYTES = 64 * 1024
+
+DIGITS_ONLY = re.compile(r"^[0-9]+$")
 
 CSP = (
     "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; "
@@ -229,6 +232,9 @@ def create_app(cfg=None, database=None):
     @app.post("/settings")
     def settings_save():
         submitted = {key: (request.form.get(key) or "").strip() for key in config_module.DEFAULT_SETTINGS}
+        # An unchecked checkbox is absent from the form; HTML forms cannot send "0".
+        if "create_season_folders" not in request.form:
+            submitted["create_season_folders"] = "0"
         errors = validate_settings(submitted)
         if errors:
             return (
@@ -295,14 +301,13 @@ def create_app(cfg=None, database=None):
         if job["status"] not in EDITABLE_STATUSES:
             flash("Episode edits are only allowed while the job is ready.")
             return redirect(url_for("job_detail", job_id=job["id"]))
-        try:
-            season = int(request.form.get("season", ""))
-            episode = int(request.form.get("episode", ""))
-            if season < 0 or episode < 0:
-                raise ValueError("negative")
-        except (TypeError, ValueError):
+        season_raw = (request.form.get("season") or "").strip()
+        episode_raw = (request.form.get("episode") or "").strip()
+        if not DIGITS_ONLY.match(season_raw) or not DIGITS_ONLY.match(episode_raw):
             flash("Season and episode must be non-negative integers.")
             return redirect(url_for("job_detail", job_id=job["id"]))
+        season = int(season_raw)
+        episode = int(episode_raw)
 
         plan = db_module.job_plan(job)
         snapshot = db_module.job_snapshot(job) or store().get_settings()
@@ -399,6 +404,10 @@ def validate_settings(submitted):
         errors.append("create_season_folders must be 0 or 1")
     for key, (low, high) in config_module.NUMERIC_BOUNDS.items():
         raw = submitted.get(key, "")
+        if "_" in raw:
+            # float("1_0") parses as 10; reject digit separators outright.
+            errors.append(f"{key} must be a number")
+            continue
         try:
             value = float(raw)
         except (TypeError, ValueError):
