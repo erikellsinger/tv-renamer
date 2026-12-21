@@ -35,6 +35,8 @@ services:
       - RENAMER_SECURE_COOKIES=${RENAMER_SECURE_COOKIES:-1}
       - RENAMER_ALLOW_UNAUTHENTICATED=${RENAMER_ALLOW_UNAUTHENTICATED:-0}
       - OUTPUT_MODE=${OUTPUT_MODE:-library}
+    ports:
+      - "${RENAMER_PORT:-8080}:8080"
     volumes:
       - type: bind
         source: ${INCOMING_HOST_PATH:?set INCOMING_HOST_PATH}

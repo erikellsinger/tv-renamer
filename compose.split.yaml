@@ -51,6 +51,8 @@ services:
       - --error-logfile=-
       - --log-level=info
       - app.web:create_app()
+    ports:
+      - "${RENAMER_PORT:-8080}:8080"
     volumes:
       - type: bind
         source: ${INCOMING_HOST_PATH:?set INCOMING_HOST_PATH}

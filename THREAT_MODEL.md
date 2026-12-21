@@ -19,9 +19,11 @@ checks named below.
 
 Trust boundaries:
 
-1. LAN (assumed: no public exposure) -> optional TLS reverse proxy -> `web` (untrusted input: HTTP
-   requests, Basic credentials, CSRF tokens). Publishing this service to the internet is out of scope for
-   the current design; it has no per-user accounts and no rate limiting.
+1. LAN (assumed: no public exposure) -> published host port `8080` and/or an optional TLS reverse proxy ->
+   `web` (untrusted input: HTTP requests, Basic credentials, CSRF tokens). Publishing this service to the
+   internet is out of scope for the current design; it has no per-user accounts and no rate limiting, and
+   over plain HTTP the session cookie and Basic credentials travel in clear on the LAN unless a proxy
+   adds TLS.
 2. Internet -> `matcher` (untrusted input: TVMaze JSON; trusted input: local media files).
 3. Host media -> `worker` -> library (untrusted input: file contents parsed by native `ffprobe`).
 4. `web` <-> SQLite <-> `worker` (shared-write boundary inside one host).
@@ -166,9 +168,9 @@ Mitigations in place:
 - HttpOnly, SameSite=Lax, Secure-by-default session cookies; ProxyFix limited to the configured hop
   count; 64 KiB body limit; security headers and CSP including `frame-ancestors 'none'`.
 - Read-only media mounts for `web` and read-write only for `worker` in the split topology; read-write
-  for both in the default single container. No published ports by default, external dedicated network,
-  `cap_drop: ALL`, `no-new-privileges`, read-only root filesystems, tmpfs `/tmp`, resource limits, no
-  Docker socket.
+  for both in the default single container. One published LAN port (`8080`, configurable, meant to be
+  dropped or bound to loopback behind a proxy), external dedicated network, `cap_drop: ALL`,
+  `no-new-privileges`, read-only root filesystems, tmpfs `/tmp`, resource limits, no Docker socket.
 - No-overwrite publication with atomic hard links, suffix allocation that is race-safe, SHA-256
   verified copies, fsync of file and directory, and refusal to use `os.replace` on an existing
   target.

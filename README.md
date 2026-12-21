@@ -53,9 +53,16 @@ docker compose up -d
 docker compose ps
 ```
 
-The app publishes no host port. Reach it from the LAN through a TLS proxy on the `tv-renamer` network
-(upstream `tv-renamer-web:8080`), or add a `ports:` entry to `compose.yaml` if you terminate TLS
-elsewhere. Either way, keep the credentials set and do not forward the port from your router.
+The app is published on host port `8080` (`RENAMER_PORT` to change it), so you can browse to
+`http://<host-ip>:8080` from the LAN. Two flags matter for that:
+
+- **Plain HTTP needs `RENAMER_SECURE_COOKIES=0`.** With the default of `1` the browser receives a
+  `Secure` session cookie, withholds it over `http`, and every form submission fails with 400.
+- **No proxy means `RENAMER_PROXY_FIX=0`.** The default trusts one proxy hop.
+
+Prefer TLS? Point a reverse proxy at `tv-renamer-web:8080` on the `tv-renamer` network, set
+`RENAMER_PROXY_FIX` to the real hop count, and either drop the `ports:` entry or bind it to
+`127.0.0.1:8080:8080`. Either way, do not forward the port from your router.
 
 To build locally instead of pulling:
 
@@ -96,6 +103,7 @@ Conflicts are handled with `skip` (default) or `suffix` (`Show S01E01 - Title (1
 | --- | --- |
 | Every page returns 503 | `RENAMER_USER` or `RENAMER_PASSWORD` missing |
 | 401 loop behind the proxy | Proxy overriding `Authorization`, or wrong credentials |
+| Forms fail with 400 on plain HTTP | `RENAMER_SECURE_COOKIES=1` with no TLS; set it to `0` |
 | Container unhealthy | `/healthz` or the worker heartbeat failed; check logs for which |
 | `docker compose pull` gives 401 | Private GHCR package, run `docker login ghcr.io` |
 | Job stuck in `probing` | Matcher still running (up to `matcher_timeout`), or ffprobe hanging |

@@ -50,10 +50,12 @@ multi-episode files, multi-tenancy, acting as a backup system, deleting files to
 2. **Rootless containers.** Every Compose service sets `user:` (`10001:10001` by default). The entrypoint
    refuses UID 0; it never starts as root and drops privileges.
 3. **amd64 only.** `platform: linux/amd64`, rolling `python:3-slim`, no third-party derived images.
-4. **Isolation.** External Docker network `tv-renamer`, no published host ports by default, no Docker
-   socket, `cap_drop: ALL`, `no-new-privileges`, read-only root filesystems, tmpfs `/tmp` (128 MiB), and
-   CPU/memory/PID limits. Media and state mounts are per service; the default single container necessarily
-   mounts media read-write for both processes, which `compose.split.yaml` avoids.
+4. **Isolation.** External Docker network `tv-renamer`, one published host port for LAN access
+   (`${RENAMER_PORT:-8080}`, never port-forwarded from the router; drop it or bind it to loopback when a
+   proxy fronts the app), no Docker socket, `cap_drop: ALL`, `no-new-privileges`, read-only root
+   filesystems, tmpfs `/tmp` (128 MiB), and CPU/memory/PID limits. Media and state mounts are per service;
+   the default single container necessarily mounts media read-write for both processes, which
+   `compose.split.yaml` avoids.
 5. **Dual stack.** `docker network create --ipv6 tv-renamer`; Gunicorn binds `[::]:8080`; the proxy
    publishes A and AAAA. Example hostname `tv-renamer.ellsinger.me` is an example, not a commitment.
 6. **Secrets.** Root-owned mode-0600 env files outside every bind mount and outside version control.
@@ -376,7 +378,10 @@ mode on a live install requires rematching ready jobs.
   `compose.yaml` is the default single-container stack: one service named `web` (hostname `tv-renamer-web`,
   so a proxy upstream `tv-renamer-web:8080` stays valid), media and state mounted read-write,
   healthcheck `python -m app.supervisor --healthcheck`, limits 3 CPU / 1536 MiB / 768 PIDs, `build:`
-  context included so `docker compose up --build` works without an override file.
+  context included so `docker compose up --build` works without an override file, and
+  `ports: "${RENAMER_PORT:-8080}:8080"` for LAN access. Plain-HTTP deployments must set
+  `RENAMER_SECURE_COOKIES=0` and, without a proxy, `RENAMER_PROXY_FIX=0`; the Secure cookie default
+  otherwise breaks CSRF because the browser withholds the session cookie over http.
   `compose.split.yaml` keeps the two-service layout with read-only web media mounts and separate limits.
   `compose.truenas.example.yaml` is the GUI example with `/mnt/POOL` placeholders and an absolute secrets
   `env_file`. All three declare image, platform, `pull_policy: always`, explicit `user`, read-only root,
