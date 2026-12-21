@@ -164,7 +164,9 @@ def _values(show, year, season, episode, title, ext):
 
 
 def _render_filename(filename_template, values, fallback_stem, ext):
-    name = render_template(filename_template, values)
+    filename_values = dict(values)
+    filename_values["ext"] = ""
+    name = render_template(filename_template, filename_values)
     if not name:
         name = sanitize_component(fallback_stem)
     if ext and not name.lower().endswith(ext.lower()):

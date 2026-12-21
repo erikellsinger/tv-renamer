@@ -179,14 +179,16 @@ Names below are the public seams. Tests and the worker depend on them; renaming 
   schema created on connect; `transaction()` is `BEGIN IMMEDIATE`. `close()` for tests.
 - Settings: `get_settings()` (defaults merged with stored), `stored_settings()`, `save_settings(values)`.
 - Jobs: `create_job(source_path, fingerprint, overrides=None)` (idempotent per source path),
-  `get_job`, `get_job_by_source`, `list_jobs`, `jobs_with_status`, `update_job`,
+  `get_job`, `get_job_by_source`, `list_jobs`, `status_counts()` (one SQL `GROUP BY` for the overview,
+  statuses with no jobs absent), `jobs_with_status`, `update_job`,
   `transition(job_id, expected, new, expected_run=None, **fields)` (the only safe way for web and worker
   to change state; accepts a tuple of expected statuses), `save_matcher_result(job_id, run, plan,
   snapshot, show, year, season, confidence)` (requires `status='probing' AND run=?`), `fail_probe`,
   `requeue_job(job_id, clear_exclusions=False)`, `set_fingerprint`, `set_remaining_fingerprint`.
-- Files: `replace_files(job_id, entries)`, `get_files`, `get_file`, `update_file`,
-  `set_file_episode(file_id, season, episode, episode_title=None, target_path=None)` — ready-only by SQL
-  subquery.
+- Files: `replace_files(job_id, entries)`, `get_files`, `get_file`, `update_file` (unconditional, worker
+  use only), `set_file_episode(file_id, season, episode, episode_title=None, target_path=None)`,
+  ready-only by SQL subquery, which also moves an `unmatched` row to `pending` in that same guarded
+  statement so the flip cannot land after the job left `ready`.
 - Actions: `journal_action(job_id, operation, source_path, target_path, file_id=None,
   parent_action_id=None, status="interrupted", run=1)`, `finish_action`, `get_action`, `list_actions`,
   `interrupted_actions`, `undo_children`, `current_run_apply_actions(job_id, run)`.
@@ -211,6 +213,11 @@ Names below are the public seams. Tests and the worker depend on them; renaming 
   `(payload, source, warnings)` where source is `cache`, `tvmaze`, or `stale-cache` (only when fresh cache
   expired and the network or the response failed). `write_cache`/`read_cache`/`cache_path_for` handle the
   raw JSON plus `fetched_at`.
+- TVMaze wire shape: `singlesearch/shows?q=…&embed=episodes` nests episodes under `_embedded.episodes`,
+  never at the top level. `normalize_tvmaze_payload(payload)` copies them to `episodes` and is applied
+  after a live fetch (so the cache stores the normalized payload), to `stale-cache` results through
+  `tvmaze_payload_to_metadata`, and again in `tvmaze_payload_to_metadata(payload, season, show_name)`
+  itself, which keeps older cache files readable. Tests must mock this shape, not a top-level `episodes`.
 - Assignment: `duration_cost(minutes, runtime, chapters)` subtracts `CHAPTER_BONUS` (0.5);
   `hungarian(cost)` is the solver; `improve_assignment` is a 2-opt tie-breaker (deterministic diagonals);
   `dp_assign` is the contiguous disc DP with `DISC_GAP_COST` (1.5); `margin_for` measures separation.
@@ -289,11 +296,17 @@ Names below are the public seams. Tests and the worker depend on them; renaming 
   `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and the CSP
   `default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none';
   frame-ancestors 'none'`; HSTS only on secure requests.
+- `/healthz` never touches the session, so health probes cannot create a session cookie; every other
+  route issues the CSRF token through `issue_csrf_token` as before.
 - Routes: GET `/`, `/jobs`, `/jobs/<int:job_id>`, `/history`, `/settings`, `/healthz`; POST
   `/jobs/<int:job_id>/approve|ignore|rescan|rematch|undo`, `/files/<int:file_id>/episode`, `/settings`.
   Approve requires `ready`; undo requires `done|partial`; ignore and reset refuse busy jobs
   (`probing|applying|undoing`); rescan/rematch `requeue_job(clear_exclusions=True)`; episode edits are
-  ready-only, rebuild the target from the snapshot, and run through `set_file_episode`.
+  ready-only, rebuild the target from the snapshot, and run through `set_file_episode`, which turns a
+  manually assigned `unmatched` file into `pending` so approve can move it. The review UI offers the edit
+  form for `pending` and `unmatched` rows only, flashes a warning when another file in the job already
+  holds the rendered target, and keeps `probe_failed`, `extra`, `excluded`, and `out_of_scope` rows
+  uneditable, so a job that still has one of those ends in `partial`.
 - Episode edits accept only 1-4 ASCII digits, so seasons and episodes are whole numbers in 0-9999. Signed
   values, Unicode digits, digit separators, and longer strings are rejected with a flash instead of
   reaching SQLite, which would raise `OverflowError` for values beyond a 64-bit INTEGER.
@@ -431,7 +444,7 @@ Per-file coverage, so a new test goes in the right place:
 | `test_naming.py` | reserved characters, missing year, season zero, template rejection, in-place layout, symlink and root escapes |
 | `test_scanner.py` | ARM suffix rule, recursive fingerprints, settle time from the newest nested title, stability streaks, non-overlapping roots, ignored dirs and symlinks |
 | `test_apply.py` | no overwrite, suffix allocation, root enforcement, symlink rejection, cleanup failures, real cross-device copy on `/dev/shm`, hash mismatch, idempotent undo, duplicate reconciliation |
-| `test_db.py` | snapshots, stale-field clearing, conditional transitions, stale matcher completion, ready-only edits, exclusions, recovery transitions, linked undo history, WAL/indexes |
+| `test_db.py` | snapshots, stale-field clearing, conditional transitions, stale matcher completion, ready-only edits, unmatched revival, status counts, exclusions, recovery transitions, linked undo history, WAL/indexes |
 | `test_matcher.py` | show parsing, season zero, runtime fallback, fresh/stale cache, ffprobe arguments and timeout, every plan status, coverage-aware confidence, exclusions, no-overwrite CLI apply, real CLI subprocess, in-place targets |
 | `test_worker.py` | match then apply, snapshot isolation, per-file failure isolation, exclusions, leftover suppression, requeue on new titles, separate job per folder, undo history, matcher arguments, settings clamping, heartbeat, lock |
 | `test_recovery.py` | apply/undo crash windows, published/not-published/ambiguous evidence, legacy rows, idempotency, no automatic deletion |
@@ -451,7 +464,7 @@ Test conventions that matter:
 - CSRF helpers must issue a GET before reading `session["csrf_token"]` in a fresh test client.
 - Flask tests may skip only when Flask is genuinely absent (`importlib.util.find_spec`); CI installs it.
 
-Recorded results (2026-12-21, Python 3.12.14, Flask 3.1.3, Gunicorn 27.0.1): 242 tests, OK, no skips; the
+Recorded results (2026-12-21, Python 3.12.14, Flask 3.1.3, Gunicorn 27.0.1): 250 tests, OK, no skips; the
 cross-device copy test ran against `/dev/shm`; `compileall`, `sh -n`, `git diff --check`, and `pyflakes` are
 clean; `gunicorn --check-config "app.web:create_app()"` loads; a loopback Gunicorn run served `/healthz`
 (200), `/` (401 without credentials, 200 with) with the expected headers; `python -m app.worker
@@ -505,7 +518,7 @@ Still never claim, without running it: Nginx Proxy Manager and TLS, DNS/IPv6 pub
 ## 11. Handover checklist
 
 - [ ] `main` CI green (test job, then build job).
-- [ ] 242 tests pass locally with the commands in section 8.
+- [ ] 250 tests pass locally with the commands in section 8.
 - [ ] `agents.md`, `README.md`, `SECURITY.md`, `THREAT_MODEL.md` still describe the code.
 - [ ] Secrets remain outside the repository: no `.env`, no `secret_key`, no `*.sqlite3`, no state files.
 - [ ] Advisories rechecked (Flask, Gunicorn, FFmpeg, base image, action majors) before publishing an image.

@@ -485,6 +485,18 @@ def write_cache(cache_path, show, payload, now=None):
             pass
 
 
+def normalize_tvmaze_payload(payload):
+    """Copy ``_embedded.episodes`` to ``episodes`` like the live API returns."""
+
+    if not isinstance(payload, dict) or payload.get("episodes"):
+        return payload
+    embedded = payload.get("_embedded")
+    if isinstance(embedded, dict) and embedded.get("episodes"):
+        payload = dict(payload)
+        payload["episodes"] = embedded["episodes"]
+    return payload
+
+
 def fetch_tvmaze(show, cache_dir, ttl=DEFAULT_CACHE_TTL, timeout=TVMAZE_TIMEOUT, http_get=None, now=None):
     """Return ``(payload, source, warnings)`` from TVMaze with an on-disk cache."""
 
@@ -501,6 +513,7 @@ def fetch_tvmaze(show, cache_dir, ttl=DEFAULT_CACHE_TTL, timeout=TVMAZE_TIMEOUT,
     url = TVMAZE_SEARCH_URL.format(query=urllib.parse.quote(show, safe=""))
     try:
         payload = http_get(url, timeout)
+        payload = normalize_tvmaze_payload(payload)
         if not isinstance(payload, dict) or not payload.get("episodes"):
             raise MatchError("TVMaze response has no episodes")
     except (urllib.error.URLError, urllib.error.HTTPError, OSError, ValueError, MatchError, TimeoutError) as exc:
@@ -517,6 +530,7 @@ def fetch_tvmaze(show, cache_dir, ttl=DEFAULT_CACHE_TTL, timeout=TVMAZE_TIMEOUT,
 
 
 def tvmaze_payload_to_metadata(payload, season, show_name):
+    payload = normalize_tvmaze_payload(payload)
     episodes = []
     for raw in payload.get("episodes") or []:
         if not isinstance(raw, dict):
@@ -1006,10 +1020,10 @@ def build_plan(options):
             entry["status"] = STATUS_UNMATCHED
             entry["message"] = f"cannot build target: {exc}"
             continue
-        try:
-            naming.resolve_target(settings["library_root"], target)
-        except naming.NamingError as exc:
-            if settings["output_mode"] == "library":
+        if settings["output_mode"] == "library":
+            try:
+                naming.resolve_target(settings["library_root"], target)
+            except naming.NamingError as exc:
                 entry["status"] = STATUS_UNMATCHED
                 entry["message"] = str(exc)
                 continue

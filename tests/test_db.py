@@ -173,6 +173,40 @@ class FileTests(DatabaseTestCase):
     def test_file_edits_fail_for_missing_files(self):
         self.assertFalse(self.db.set_file_episode(9999, 1, 1, "Nope"))
 
+    def test_file_edits_revive_unmatched_files(self):
+        job_id = self.make_ready()
+        file_id = self.db.replace_files(
+            job_id, [{"source_path": "/incoming/tv/Show/Disc1/Movie_t01.mkv", "status": "unmatched"}]
+        )[0]["id"]
+        target = "/library/tv/Show (2020)/Season 01/Show S01E05 - Pilot.mkv"
+        self.assertTrue(self.db.set_file_episode(file_id, 1, 5, "Pilot", target))
+        updated = self.db.get_file(file_id)
+        self.assertEqual(updated["status"], "pending")
+        self.assertEqual(updated["episode"], 5)
+        self.assertEqual(updated["target_path"], target)
+
+    def test_unmatched_flip_cannot_land_after_approval(self):
+        job_id = self.make_ready()
+        file_id = self.db.replace_files(
+            job_id, [{"source_path": "/incoming/tv/Show/Disc1/Movie_t01.mkv", "status": "unmatched"}]
+        )[0]["id"]
+        self.db.transition(job_id, "ready", "approved")
+        self.assertFalse(
+            self.db.set_file_episode(file_id, 1, 5, "Pilot", "/library/tv/Show (2020)/Season 01/late.mkv")
+        )
+        updated = self.db.get_file(file_id)
+        self.assertEqual(updated["status"], "unmatched")
+        self.assertIsNone(updated["episode"])
+        self.assertIsNone(updated["target_path"])
+
+    def test_other_file_states_are_untouched_by_edits(self):
+        job_id = self.make_ready()
+        file_id = self.db.replace_files(
+            job_id, [{"source_path": "/incoming/tv/Show/Disc1/Movie_t01.mkv", "status": "pending"}]
+        )[0]["id"]
+        self.assertTrue(self.db.set_file_episode(file_id, 1, 5, "Pilot"))
+        self.assertEqual(self.db.get_file(file_id)["status"], "pending")
+
 
 class ActionTests(DatabaseTestCase):
     def test_apply_and_undo_are_separate_linked_rows(self):
@@ -265,6 +299,17 @@ class RecoveryStateTests(DatabaseTestCase):
         self.assertEqual([job["id"] for job in self.db.jobs_with_status(["ready"])], [ready])
         self.assertEqual([job["id"] for job in self.db.jobs_with_status(["approved"])], [approved])
         self.assertEqual(self.db.jobs_with_status(["ignored"]), [])
+
+    def test_status_counts_group_by_status(self):
+        self.make_ready("/incoming/tv/A")
+        approved = self.make_ready("/incoming/tv/B")
+        self.db.transition(approved, "ready", "approved")
+        ignored = self.make_ready("/incoming/tv/C")
+        self.db.transition(ignored, "ready", "ignored")
+        self.assertEqual(self.db.status_counts(), {"ready": 1, "approved": 1, "ignored": 1})
+        empty = Database(Path(self._tmp.name) / "empty.sqlite3")
+        self.assertEqual(empty.status_counts(), {})
+        empty.close()
 
 
 class ExclusionsTests(DatabaseTestCase):

@@ -232,11 +232,24 @@ class CacheTests(MatcherTestCase):
     def payload(self):
         return {
             "name": "Show",
-            "episodes": [
-                {"number": 1, "season": 1, "name": "Pilot", "runtime": 46},
-                {"number": 2, "season": 1, "name": "Second", "runtime": 45},
-            ],
+            "_embedded": {
+                "episodes": [
+                    {"number": 1, "season": 1, "name": "Pilot", "runtime": 46},
+                    {"number": 2, "season": 1, "name": "Second", "runtime": 45},
+                ]
+            },
         }
+
+    def test_embedded_episodes_are_normalized(self):
+        payload, source, _warnings = matcher.fetch_tvmaze(
+            "Show", self.cache, ttl=3600, http_get=lambda url, timeout: self.payload(), now=1_000_000
+        )
+        self.assertEqual(source, "tvmaze")
+        metadata = matcher.metadata_from_payload(
+            matcher.tvmaze_payload_to_metadata(payload, 1, "Show"), 1, "tvmaze"
+        )
+        self.assertEqual([episode.number for episode in metadata.episodes], [1, 2])
+        self.assertEqual(metadata.show, "Show")
 
     def test_fresh_cache_avoids_the_network(self):
         calls = []
