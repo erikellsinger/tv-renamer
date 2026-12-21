@@ -34,7 +34,7 @@ from . import naming
 
 MAX_BODY_BYTES = 64 * 1024
 
-DIGITS_ONLY = re.compile(r"^[0-9]+$")
+DIGITS_ONLY = re.compile(r"^[0-9]{1,4}$")
 
 CSP = (
     "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; "
@@ -232,9 +232,9 @@ def create_app(cfg=None, database=None):
     @app.post("/settings")
     def settings_save():
         submitted = {key: (request.form.get(key) or "").strip() for key in config_module.DEFAULT_SETTINGS}
-        # An unchecked checkbox is absent from the form; HTML forms cannot send "0".
-        if "create_season_folders" not in request.form:
-            submitted["create_season_folders"] = "0"
+        submitted["create_season_folders"] = _normalise_checkbox(
+            request.form.get("create_season_folders")
+        )
         errors = validate_settings(submitted)
         if errors:
             return (
@@ -304,7 +304,7 @@ def create_app(cfg=None, database=None):
         season_raw = (request.form.get("season") or "").strip()
         episode_raw = (request.form.get("episode") or "").strip()
         if not DIGITS_ONLY.match(season_raw) or not DIGITS_ONLY.match(episode_raw):
-            flash("Season and episode must be non-negative integers.")
+            flash("Season and episode must be whole numbers between 0 and 9999.")
             return redirect(url_for("job_detail", job_id=job["id"]))
         season = int(season_raw)
         episode = int(episode_raw)
@@ -355,6 +355,16 @@ def _unauthorized():
         status=401,
         headers={"WWW-Authenticate": AUTH_REALM, "Content-Type": "text/plain; charset=utf-8"},
     )
+
+
+def _normalise_checkbox(value):
+    """Map an HTML checkbox to 0/1, leaving unknown values for validation."""
+
+    if value in ("1", "on", "true", "yes"):
+        return "1"
+    if value in (None, "", "0", "false", "off", "no"):
+        return "0"
+    return str(value)
 
 
 def _json(payload):

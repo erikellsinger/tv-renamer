@@ -348,6 +348,27 @@ class FileEditTests(WebTestCase):
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.db.get_file(file["id"])["episode"], 5)
 
+    def test_episode_values_beyond_four_digits_are_rejected(self):
+        job, file = self.make_ready_job()
+        for value in ("99999999999999999999", "9" * 5000):
+            response = self.post(f"/files/{file['id']}/episode", {"season": value, "episode": "2"})
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(self.db.get_file(file["id"])["episode"], 5)
+
+    def test_signed_and_non_ascii_digits_are_rejected(self):
+        job, file = self.make_ready_job()
+        for value in ("+7", "١٢", "７"):
+            response = self.post(f"/files/{file['id']}/episode", {"season": value, "episode": "2"})
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(self.db.get_file(file["id"])["season"], 1)
+
+    def test_leading_zeros_are_accepted(self):
+        job, file = self.make_ready_job()
+        response = self.post(f"/files/{file['id']}/episode", {"season": "0007", "episode": "08"})
+        self.assertEqual(response.status_code, 302)
+        updated = self.db.get_file(file["id"])
+        self.assertEqual((updated["season"], updated["episode"]), (7, 8))
+
     def test_missing_file_is_404(self):
         self.assertEqual(self.post("/files/9999/episode", {"season": "1", "episode": "1"}).status_code, 404)
 
@@ -467,6 +488,19 @@ class SettingsValidationTests(WebTestCase):
         response = self.post("/settings", form)
         self.assertEqual(response.status_code, 302)
         self.assertEqual(self.db.get_settings()["create_season_folders"], "0")
+
+    def test_empty_season_folders_field_saves_zero(self):
+        form = self.base_form()
+        form["create_season_folders"] = ""
+        response = self.post("/settings", form)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.db.get_settings()["create_season_folders"], "0")
+
+    def test_checked_season_folders_is_stored_as_one(self):
+        form = self.base_form()
+        form["create_season_folders"] = "1"
+        self.post("/settings", form)
+        self.assertEqual(self.db.get_settings()["create_season_folders"], "1")
 
     def test_digit_separator_numbers_are_rejected(self):
         form = self.base_form()

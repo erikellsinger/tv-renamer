@@ -115,7 +115,7 @@ Conflicts are handled with `skip` (default) or `suffix` (`Show S01E01 - Title (1
 ```sh
 python3 -m pip install -r requirements.txt
 python3 -m compileall -q app tests
-python3 -m unittest discover -s tests   # 233 tests, fake ffprobe, no Docker needed
+python3 -m unittest discover -s tests   # 242 tests, fake ffprobe, no Docker needed
 sh -n docker-entrypoint.sh
 ```
 
