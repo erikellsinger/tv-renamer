@@ -81,7 +81,8 @@ docker compose -f compose.split.yaml up -d
 1. ARM drops a folder of titles into the inbox. After the settle window the worker builds a plan and the
    job shows up as `ready`.
 2. Open the job, check the show, season, confidence, warnings, and file list. Fix an episode number while
-   the job is `ready` if the match is close but wrong.
+   the job is `ready` if the match is close but wrong. The plan takes the show year and season from the
+   folder path (`Show (Year)/Season NN`) and from TVMaze metadata, and warns when it has to guess season 1.
 3. Approve. The worker moves the files; nothing is overwritten, and leftovers are reported, not deleted.
 4. Run a Jellyfin library scan — TV Renamer never calls the Jellyfin API.
 5. If something is wrong, Undo restores the original paths for that run.
@@ -115,7 +116,7 @@ Conflicts are handled with `skip` (default) or `suffix` (`Show S01E01 - Title (1
 ```sh
 python3 -m pip install -r requirements.txt
 python3 -m compileall -q app tests
-python3 -m unittest discover -s tests   # 250 tests, fake ffprobe, no Docker needed
+python3 -m unittest discover -s tests   # 261 tests, fake ffprobe, no Docker needed
 sh -n docker-entrypoint.sh
 ```
 

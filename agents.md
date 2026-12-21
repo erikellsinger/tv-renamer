@@ -190,8 +190,12 @@ Names below are the public seams. Tests and the worker depend on them; renaming 
   ready-only by SQL subquery, which also moves an `unmatched` row to `pending` in that same guarded
   statement so the flip cannot land after the job left `ready`.
 - Actions: `journal_action(job_id, operation, source_path, target_path, file_id=None,
-  parent_action_id=None, status="interrupted", run=1)`, `finish_action`, `get_action`, `list_actions`,
-  `interrupted_actions`, `undo_children`, `current_run_apply_actions(job_id, run)`.
+  parent_action_id=None, status="interrupted", run=1, filename=None, size=None)`, `finish_action`,
+  `get_action`, `list_actions`, `interrupted_actions`, `undo_children`,
+  `current_run_apply_actions(job_id, run)`. `filename` and `size` keep the file identity after
+  `requeue_job` deletes the file rows (`actions.file_id` is `ON DELETE SET NULL`), and `size` lets undo
+  detect a replaced renamed file. `_add_missing_action_columns(conn)` adds both to a database created by
+  an older release on connect.
 - Exclusions: `add_exclusion`, `get_exclusions`, `clear_exclusions`.
 - Module helpers: `utcnow`, `loads`, `job_plan(job)`, `job_snapshot(job)`, `_dumps`.
 - `requeue_job` increments `run`, deletes file rows, clears plan, snapshot, remaining fingerprint, show,
@@ -207,8 +211,8 @@ Names below are the public seams. Tests and the worker depend on them; renaming 
   title_index; suffixes (`_tNN`, season, year, disc) are stripped iteratively and parent folders are used
   as fallbacks. Season `0` is a real season (`S00`).
 - Metadata: `load_local_metadata`, `metadata_from_payload(payload, fallback_season, source)` (an explicit
-  `"season": 0` beats any override), `season_episodes`, `fill_missing_runtimes` (show runtime, else median,
-  always with a warning).
+  `"season": 0` beats any override), `metadata_year(payload)`, `season_episodes`, `fill_missing_runtimes`
+  (show runtime, else median, always with a warning).
 - TVMaze: `fetch_tvmaze(show, cache_dir, ttl=86400, timeout=25, http_get=None, now=None)` returns
   `(payload, source, warnings)` where source is `cache`, `tvmaze`, or `stale-cache` (only when fresh cache
   expired and the network or the response failed). `write_cache`/`read_cache`/`cache_path_for` handle the
@@ -222,9 +226,18 @@ Names below are the public seams. Tests and the worker depend on them; renaming 
   `hungarian(cost)` is the solver; `improve_assignment` is a 2-opt tie-breaker (deterministic diagonals);
   `dp_assign` is the contiguous disc DP with `DISC_GAP_COST` (1.5); `margin_for` measures separation.
 - `build_plan(options)` is the whole pipeline and returns the plan dict. `options` keys:
-  `input, show, year, season, metadata, exclude_files, arm_only, output_mode, library_root,
+  `input, show, year, season, metadata, exclude_files, path_context, arm_only, output_mode, library_root,
   show_folder_template, season_folder_template, filename_template, create_season_folders, on_conflict,
   probe_bin, probe_timeout, total_timeout, cache_dir, cache_ttl, max_cost, http_get`.
+- Path context: the folder names above `--input` arrive as `path_context` (`--path-context`, repeatable,
+  outermost first) and every title is parsed as `(*path_context, input.name, *relative_parents)`. The
+  job root itself is therefore part of the haystack, so `Show (Year)/Season NN` layouts keep their year
+  and season instead of losing them. `worker.path_context(incoming_root, source_path)` produces the
+  flag values from the job path.
+- Show year resolution: `--year`, then the metadata year (`Metadata.year`, from a local `year` key or
+  TVMaze's `premiered` through `metadata_year(payload)`), then the first year parsed out of a filename or
+  folder name. Season resolution: metadata season, `--season`, the first season parsed from the path, a
+  single season declared by the metadata episodes, and finally season `1` with a warning.
 - Plan keys: `version, show, year, season, episodes, entries, metadata_source, confidence,
   confidence_level, warnings, unassigned_episodes, gaps, output_mode, on_conflict, max_cost, created_at,
   matched, total_titles` (plus `apply_results` when `--apply` ran).
@@ -239,9 +252,10 @@ Names below are the public seams. Tests and the worker depend on them; renaming 
 - `write_plan` is atomic (temp file + fsync + replace) and `_assert_finite` rejects NaN/Infinity anywhere.
 - `apply_plan` reuses `apply.move_file`; conflicts are only `skip` or `suffix`.
 - CLI (`build_parser`, `main`): `--input --output --show --year --season --metadata --exclude-file
-  (repeatable) --arm-only --output-mode --library-root --show-folder-template --season-folder-template
-  --filename-template --create-season-folders --on-conflict --probe-bin --probe-timeout --total-timeout
-  --cache-dir --cache-ttl --max-cost --apply`. Exit `0` success, `2` `MatchError`, `3` `MatcherTimeout`.
+  (repeatable) --path-context (repeatable) --arm-only --output-mode --library-root --show-folder-template
+  --season-folder-template --filename-template --create-season-folders --on-conflict --probe-bin
+  --probe-timeout --total-timeout --cache-dir --cache-ttl --max-cost --apply`. Exit `0` success,
+  `2` `MatchError`, `3` `MatcherTimeout`.
 
 ### `app/worker.py`
 
@@ -251,7 +265,9 @@ Names below are the public seams. Tests and the worker depend on them; renaming 
   0-1440 max cost), coerces booleans, and falls back on `skip`/`library`.
 - `build_matcher_command(settings, source_path, output_path, base_command=None, extra_arguments=None,
   exclusions=None, overrides=None)` is the single place matcher arguments are composed; `--arm-only` is
-  always present.
+  always present and `--path-context` carries the folders between `incoming_root` and the job root.
+- `path_context(incoming_root, source_path)` returns those folder names outermost first, and an empty
+  tuple when the job root is not below the incoming root.
 - `heartbeat_tolerance(settings) = matcher_timeout + 4*scan_interval + 30`;
   `write_heartbeat` is atomic and mode 0600; `healthcheck(path, settings, now=None)` → `(ok, message)`.
 - `recover(database, reconciler=apply.reconcile_paths)` reconciles every `interrupted|moving|copying`
@@ -344,7 +360,7 @@ Five tables, all created in `db.SCHEMA`:
 | `settings` | `key`, `value` pairs, merged over `DEFAULT_SETTINGS` | `key` primary key |
 | `jobs` | one row per job root | `source_path` unique, `fingerprint`, `remaining_fingerprint`, `status`, `run`, `plan_json`, `snapshot_json`, `show/year/season/confidence`, `error`, `overrides_json`, `created_at`, `updated_at`, `applied_at` |
 | `files` | plan rows for one job | `job_id`, `source_path`, `filename`, `disc`, `title_index`, `duration`, `season`, `episode`, `episode_title`, `target_path`, `status`, `message` |
-| `actions` | apply/undo journal | `job_id`, `file_id`, `parent_action_id`, `operation`, `source_path`, `target_path`, `status`, `message`, `run` |
+| `actions` | apply/undo journal | `job_id`, `file_id`, `parent_action_id`, `operation`, `source_path`, `target_path`, `filename`, `size`, `status`, `message`, `run` |
 | `exclusions` | files handled by earlier runs | unique `(job_id, source_path)` |
 
 Indexes: `jobs(status)`, `files(job_id)`, `files(job_id, status)`, `actions(job_id)`,
@@ -362,7 +378,12 @@ Invariants:
 - `interrupted` means "nothing was published, a retry is allowed"; it is never permission to delete.
 - Undo rows describe the actual operation (`source` = current renamed file, `target` = original path) and
   link to their apply row; apply history is immutable.
-- Exclusions plus `remaining_fingerprint` are what stop unchanged leftovers from requeueing.
+- Undo journals the apply `size` and refuses (status `ambiguous`, file `cleanup_failed`) to move a renamed
+  file whose size no longer matches the one that was applied, so a replaced library file is never pushed
+  back into the inbox.
+- Exclusions plus `remaining_fingerprint` are what stop unchanged leftovers from requeueing; a finished
+  undo stores the restored fingerprint, so an unchanged set of restored sources stays `undone` and only a
+  changed folder requeues.
 - Busy jobs accept no edits and no resets.
 
 ## 6. Settings and environment
@@ -444,9 +465,9 @@ Per-file coverage, so a new test goes in the right place:
 | `test_naming.py` | reserved characters, missing year, season zero, template rejection, in-place layout, symlink and root escapes |
 | `test_scanner.py` | ARM suffix rule, recursive fingerprints, settle time from the newest nested title, stability streaks, non-overlapping roots, ignored dirs and symlinks |
 | `test_apply.py` | no overwrite, suffix allocation, root enforcement, symlink rejection, cleanup failures, real cross-device copy on `/dev/shm`, hash mismatch, idempotent undo, duplicate reconciliation |
-| `test_db.py` | snapshots, stale-field clearing, conditional transitions, stale matcher completion, ready-only edits, unmatched revival, status counts, exclusions, recovery transitions, linked undo history, WAL/indexes |
-| `test_matcher.py` | show parsing, season zero, runtime fallback, fresh/stale cache, ffprobe arguments and timeout, every plan status, coverage-aware confidence, exclusions, no-overwrite CLI apply, real CLI subprocess, in-place targets |
-| `test_worker.py` | match then apply, snapshot isolation, per-file failure isolation, exclusions, leftover suppression, requeue on new titles, separate job per folder, undo history, matcher arguments, settings clamping, heartbeat, lock |
+| `test_db.py` | snapshots, stale-field clearing, conditional transitions, stale matcher completion, ready-only edits, unmatched revival, status counts, journal filename/size, legacy-schema migration, exclusions, recovery transitions, linked undo history, WAL/indexes |
+| `test_matcher.py` | show parsing, season zero, path context for year and season, metadata year, season-default warning, runtime fallback, fresh/stale cache, ffprobe arguments and timeout, every plan status, coverage-aware confidence, exclusions, no-overwrite CLI apply, real CLI subprocess, in-place targets |
+| `test_worker.py` | match then apply, snapshot isolation, per-file failure isolation, exclusions, leftover suppression, requeue on new titles, separate job per folder, undo history and undo guards (no requeue after undo, replaced-file refusal), matcher arguments including path context, settings clamping, heartbeat, lock |
 | `test_recovery.py` | apply/undo crash windows, published/not-published/ambiguous evidence, legacy rows, idempotency, no automatic deletion |
 | `test_web.py` | fail-closed auth, `/healthz`, Basic auth, CSRF (including open mode), headers, 64 KiB limit, ready-only edits, settings validation, busy-state restrictions, season zero rendering, snapshot warnings |
 | `test_supervisor.py` | default and overridden child commands, child failure propagation, zero-exit mapping, stop/termination, web endpoint checks, IPv4 fallback, proxy independence, combined healthcheck, CLI healthcheck exit codes |
@@ -464,7 +485,7 @@ Test conventions that matter:
 - CSRF helpers must issue a GET before reading `session["csrf_token"]` in a fresh test client.
 - Flask tests may skip only when Flask is genuinely absent (`importlib.util.find_spec`); CI installs it.
 
-Recorded results (2026-12-21, Python 3.12.14, Flask 3.1.3, Gunicorn 27.0.1): 250 tests, OK, no skips; the
+Recorded results (2026-12-21, Python 3.12.14, Flask 3.1.3, Gunicorn 27.0.1): 261 tests, OK, no skips; the
 cross-device copy test ran against `/dev/shm`; `compileall`, `sh -n`, `git diff --check`, and `pyflakes` are
 clean; `gunicorn --check-config "app.web:create_app()"` loads; a loopback Gunicorn run served `/healthz`
 (200), `/` (401 without credentials, 200 with) with the expected headers; `python -m app.worker
@@ -518,7 +539,7 @@ Still never claim, without running it: Nginx Proxy Manager and TLS, DNS/IPv6 pub
 ## 11. Handover checklist
 
 - [ ] `main` CI green (test job, then build job).
-- [ ] 250 tests pass locally with the commands in section 8.
+- [ ] 261 tests pass locally with the commands in section 8.
 - [ ] `agents.md`, `README.md`, `SECURITY.md`, `THREAT_MODEL.md` still describe the code.
 - [ ] Secrets remain outside the repository: no `.env`, no `secret_key`, no `*.sqlite3`, no state files.
 - [ ] Advisories rechecked (Flask, Gunicorn, FFmpeg, base image, action majors) before publishing an image.
