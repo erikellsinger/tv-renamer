@@ -152,6 +152,8 @@ class AuthenticationTests(WebTestCase):
 
     def test_healthz_is_the_only_unauthenticated_route(self):
         response = self.client.get("/healthz")
+        self.assertNotIn("Set-Cookie", response.headers)
+        self.assertEqual(response.status_code, 503)
         self.assertIn(response.status_code, (200, 503))
         self.assertNotIn("WWW-Authenticate", response.headers)
         payload = json.loads(response.data)
@@ -319,6 +321,40 @@ class FileEditTests(WebTestCase):
         self.assertEqual(updated["episode"], 7)
         self.assertEqual(updated["episode_title"], "Seventh")
         self.assertTrue(updated["target_path"].endswith("Show S01E07 - Seventh.mkv"))
+
+    def test_episode_edit_warns_about_duplicate_targets(self):
+        job, file = self.make_ready_job()
+        second_target = str(self.library / "Show (2020)" / "Season 01" / "Show S01E06 - Sixth.mkv")
+        rows = [
+            {
+                "source_path": file["source_path"],
+                "filename": file["filename"],
+                "season": 1,
+                "episode": 5,
+                "episode_title": "Pilot",
+                "target_path": file["target_path"],
+                "status": "pending",
+            },
+            {
+                "source_path": str(self.incoming / "Show" / "Disc1" / "Movie_t02.mkv"),
+                "filename": "Movie_t02.mkv",
+                "season": 1,
+                "episode": 6,
+                "episode_title": "Sixth",
+                "target_path": second_target,
+                "status": "pending",
+            },
+        ]
+        self.db.replace_files(job["id"], rows)
+        files = self.db.get_files(job["id"])
+        first = next(record for record in files if record["filename"] == "Movie_t01.mkv")
+        response = self.post(
+            f"/files/{first['id']}/episode",
+            {"season": "1", "episode": "6", "episode_title": "Sixth"},
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"same target path", response.data)
 
     def test_episode_edit_is_rejected_after_approval(self):
         job, file = self.make_ready_job()

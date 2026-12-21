@@ -58,8 +58,6 @@ EDITABLE_STATUSES = ("ready",)
 
 BUSY_JOB_STATUSES = ("probing", "applying", "undoing")
 
-RESETTABLE_STATUSES = ("ready", "approved", "ignored", "failed", "partial", "done", "undone")
-
 IGNORABLE_STATUSES = ("new", "probing", "ready", "approved", "failed", "partial", "done")
 
 
@@ -115,6 +113,8 @@ def create_app(cfg=None, database=None):
 
     @app.before_request
     def issue_csrf_token():
+        if request.endpoint == "health":
+            return None
         if "csrf_token" not in session:
             session["csrf_token"] = secrets.token_urlsafe(32)
         return None
@@ -160,9 +160,7 @@ def create_app(cfg=None, database=None):
     @app.get("/")
     def index():
         jobs = store().list_jobs(limit=10)
-        counts = {}
-        for job in store().list_jobs(limit=1000):
-            counts[job["status"]] = counts.get(job["status"], 0) + 1
+        counts = store().status_counts()
         heartbeat = _heartbeat_summary(cfg, store().get_settings())
         return render_template(
             "index.html",
@@ -311,7 +309,6 @@ def create_app(cfg=None, database=None):
 
         plan = db_module.job_plan(job)
         snapshot = db_module.job_snapshot(job) or store().get_settings()
-        target = record["target_path"]
         title = request.form.get("episode_title") or record["episode_title"] or ""
         try:
             target = str(
@@ -334,6 +331,12 @@ def create_app(cfg=None, database=None):
 
         if store().set_file_episode(file_id, season, episode, title, target):
             flash("Episode updated.")
+            duplicate = any(
+                other.get("id") != file_id and other.get("target_path") == target
+                for other in store().get_files(job["id"])
+            )
+            if duplicate:
+                flash("Another file in this job now has the same target path; applying will skip the loser.")
         else:
             flash("Episode edit rejected; the job is no longer ready.")
         return redirect(url_for("job_detail", job_id=job["id"]))

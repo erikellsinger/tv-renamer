@@ -242,6 +242,10 @@ class Database:
             rows = conn.execute("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))
         return [dict(row) for row in rows]
 
+    def status_counts(self):
+        rows = self.connect().execute("SELECT status, COUNT(*) AS count FROM jobs GROUP BY status")
+        return {row["status"]: row["count"] for row in rows}
+
     def jobs_with_status(self, statuses, order="id"):
         conn = self.connect()
         placeholders = ",".join("?" for _ in statuses)
