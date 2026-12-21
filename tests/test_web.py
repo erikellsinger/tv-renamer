@@ -356,6 +356,42 @@ class FileEditTests(WebTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"same target path", response.data)
 
+    def test_episode_edit_assigns_an_unmatched_file(self):
+        job, _file = self.make_ready_job()
+        self.db.replace_files(
+            job["id"],
+            [
+                {
+                    "source_path": str(self.incoming / "Show" / "Disc1" / "Movie_t03.mkv"),
+                    "filename": "Movie_t03.mkv",
+                    "season": 1,
+                    "episode": None,
+                    "episode_title": None,
+                    "target_path": None,
+                    "status": "unmatched",
+                }
+            ],
+        )
+        record = self.db.get_files(job["id"])[0]
+        page = self.get(f"/jobs/{job['id']}")
+        self.assertIn(b"Update episode", page.data)
+        response = self.post(
+            f"/files/{record['id']}/episode", {"season": "1", "episode": "4", "episode_title": "Fourth"}
+        )
+        self.assertEqual(response.status_code, 302)
+        updated = self.db.get_file(record["id"])
+        self.assertEqual(updated["status"], "pending")
+        self.assertEqual(updated["episode"], 4)
+        self.assertTrue(updated["target_path"].endswith("Show S01E04 - Fourth.mkv"))
+
+    def test_episode_edit_can_clear_the_title(self):
+        job, file = self.make_ready_job()
+        response = self.post(f"/files/{file['id']}/episode", {"season": "1", "episode": "5", "episode_title": ""})
+        self.assertEqual(response.status_code, 302)
+        updated = self.db.get_file(file["id"])
+        self.assertEqual(updated["episode_title"], "")
+        self.assertTrue(updated["target_path"].endswith("Show S01E05.mkv"))
+
     def test_episode_edit_is_rejected_after_approval(self):
         job, file = self.make_ready_job()
         self.db.transition(job["id"], "ready", "approved")

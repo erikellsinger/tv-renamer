@@ -309,7 +309,8 @@ def create_app(cfg=None, database=None):
 
         plan = db_module.job_plan(job)
         snapshot = db_module.job_snapshot(job) or store().get_settings()
-        title = request.form.get("episode_title") or record["episode_title"] or ""
+        submitted_title = request.form.get("episode_title")
+        title = (record["episode_title"] or "") if submitted_title is None else submitted_title
         try:
             target = str(
                 naming.build_target(
@@ -330,6 +331,8 @@ def create_app(cfg=None, database=None):
             return redirect(url_for("job_detail", job_id=job["id"]))
 
         if store().set_file_episode(file_id, season, episode, title, target):
+            if record["status"] == "unmatched":
+                store().update_file(file_id, status="pending")
             flash("Episode updated.")
             duplicate = any(
                 other.get("id") != file_id and other.get("target_path") == target

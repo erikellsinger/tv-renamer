@@ -62,7 +62,7 @@
           <td class="status status-{{ file.status }}">{{ file.status }}</td>
           <td class="message">{{ file.message or '' }}</td>
         </tr>
-        {% if editable and file.status == 'pending' %}
+        {% if editable and file.status in ('pending', 'unmatched') %}
           <tr class="edit-row">
             <td colspan="8">
               <form method="post" action="{{ url_for('file_episode', file_id=file.id) }}">

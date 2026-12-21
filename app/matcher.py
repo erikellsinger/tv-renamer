@@ -1020,10 +1020,10 @@ def build_plan(options):
             entry["status"] = STATUS_UNMATCHED
             entry["message"] = f"cannot build target: {exc}"
             continue
-        try:
-            naming.resolve_target(settings["library_root"], target)
-        except naming.NamingError as exc:
-            if settings["output_mode"] == "library":
+        if settings["output_mode"] == "library":
+            try:
+                naming.resolve_target(settings["library_root"], target)
+            except naming.NamingError as exc:
                 entry["status"] = STATUS_UNMATCHED
                 entry["message"] = str(exc)
                 continue
