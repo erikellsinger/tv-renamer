@@ -39,6 +39,9 @@ FAKE_FFPROBE = textwrap.dedent(
     if entry == "slow":
         time.sleep(30)
         sys.exit(0)
+    if isinstance(entry, str) and entry.startswith("slow:"):
+        time.sleep(float(entry.split(":", 1)[1]))
+        sys.exit(0)
     payload = {
         "format": {"duration": str(entry), "size": "1024"},
         "streams": [{"codec_type": "video", "duration": str(entry)}],
@@ -656,7 +659,7 @@ class CliTests(MatcherTestCase):
         self.assertIn("matcher failed", completed.stderr)
 
     def test_cli_total_timeout_exit_code(self):
-        self.write_media("Show/Disc1/Movie_t01.mkv", 46)
+        self.write_media("Show/Disc1/Movie_t01.mkv", probe="slow:2")
         completed = self.run_cli(
             "--input",
             str(self.incoming),

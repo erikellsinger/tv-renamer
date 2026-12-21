@@ -130,10 +130,18 @@ class Deadline:
     def active(self):
         return self.seconds > 0
 
+    def elapsed(self):
+        return time.monotonic() - self.started
+
+    def remaining(self):
+        if not self.active:
+            return None
+        return max(0.0, self.seconds - self.elapsed())
+
     def check(self, label="matcher"):
         if not self.active:
             return
-        if time.monotonic() - self.started > self.seconds:
+        if self.elapsed() > self.seconds:
             raise MatcherTimeout(f"{label} exceeded {self.seconds:g}s total timeout")
 
 
@@ -853,7 +861,10 @@ def build_plan(options):
             entry["message"] = f"season {entry['season']} is out of scope for season {season}"
             continue
         deadline.check("probing")
-        probe = probe_file(entry["source"], probe_bin=probe_bin, timeout=probe_timeout)
+        budget = deadline.remaining()
+        timeout = math.ceil(budget) if budget is not None else probe_timeout
+        probe = probe_file(entry["source"], probe_bin=probe_bin, timeout=max(1, min(probe_timeout, timeout)))
+        deadline.check("probing")
         entry["duration"] = probe.duration
         entry["chapters"] = probe.chapters
         if not probe.ok:
