@@ -498,7 +498,7 @@ def fetch_tvmaze(show, cache_dir, ttl=DEFAULT_CACHE_TTL, timeout=TVMAZE_TIMEOUT,
         if 0 <= age <= float(ttl):
             return cached["payload"], "cache", warnings
 
-    url = TVMAZE_SEARCH_URL.format(query=urllib.parse.quote(show))
+    url = TVMAZE_SEARCH_URL.format(query=urllib.parse.quote(show, safe=""))
     try:
         payload = http_get(url, timeout)
         if not isinstance(payload, dict) or not payload.get("episodes"):

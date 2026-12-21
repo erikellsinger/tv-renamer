@@ -294,8 +294,15 @@ Names below are the public seams. Tests and the worker depend on them; renaming 
   Approve requires `ready`; undo requires `done|partial`; ignore and reset refuse busy jobs
   (`probing|applying|undoing`); rescan/rematch `requeue_job(clear_exclusions=True)`; episode edits are
   ready-only, rebuild the target from the snapshot, and run through `set_file_episode`.
+- Episode edits accept only 1-4 ASCII digits, so seasons and episodes are whole numbers in 0-9999. Signed
+  values, Unicode digits, digit separators, and longer strings are rejected with a flash instead of
+  reaching SQLite, which would raise `OverflowError` for values beyond a 64-bit INTEGER.
+- `settings_save` normalises the `create_season_folders` checkbox with `_normalise_checkbox`: absent,
+  empty, or known-false values become `0`, `1`/`on`/`true`/`yes` become `1`, and anything else is passed
+  through so validation still rejects it. HTML forms cannot submit `0` for an unchecked box.
 - `validate_settings(submitted)` requires absolute, existing media directories, valid templates, valid
-  enums, finite in-range numbers, and never creates directories. Returns a list of messages (400 on error).
+  enums, finite in-range numbers, and never creates directories. Numeric settings reject `_` digit
+  separators outright, because `float("1_0")` is `10`. Returns a list of messages (400 on error).
 - `/healthz` reports `{status, worker, heartbeat_age}` and returns 503 when the worker heartbeat is stale.
 
 ### `app/supervisor.py`
@@ -444,7 +451,7 @@ Test conventions that matter:
 - CSRF helpers must issue a GET before reading `session["csrf_token"]` in a fresh test client.
 - Flask tests may skip only when Flask is genuinely absent (`importlib.util.find_spec`); CI installs it.
 
-Recorded results (2026-12-21, Python 3.12.14, Flask 3.1.3, Gunicorn 27.0.1): 233 tests, OK, no skips; the
+Recorded results (2026-12-21, Python 3.12.14, Flask 3.1.3, Gunicorn 27.0.1): 242 tests, OK, no skips; the
 cross-device copy test ran against `/dev/shm`; `compileall`, `sh -n`, `git diff --check`, and `pyflakes` are
 clean; `gunicorn --check-config "app.web:create_app()"` loads; a loopback Gunicorn run served `/healthz`
 (200), `/` (401 without credentials, 200 with) with the expected headers; `python -m app.worker
@@ -498,7 +505,7 @@ Still never claim, without running it: Nginx Proxy Manager and TLS, DNS/IPv6 pub
 ## 11. Handover checklist
 
 - [ ] `main` CI green (test job, then build job).
-- [ ] 233 tests pass locally with the commands in section 8.
+- [ ] 242 tests pass locally with the commands in section 8.
 - [ ] `agents.md`, `README.md`, `SECURITY.md`, `THREAT_MODEL.md` still describe the code.
 - [ ] Secrets remain outside the repository: no `.env`, no `secret_key`, no `*.sqlite3`, no state files.
 - [ ] Advisories rechecked (Flask, Gunicorn, FFmpeg, base image, action majors) before publishing an image.
