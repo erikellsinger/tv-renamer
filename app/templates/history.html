@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}{{ brand }} · history{% endblock %}
+{% block content %}
+<h1>Operation history</h1>
+<p class="muted">Apply and undo are journaled separately. Undo rows link to the apply row they reverse.</p>
+{% if actions %}
+<table>
+  <thead>
+    <tr><th>Action</th><th>Job</th><th>Operation</th><th>Parent</th><th>Source</th><th>Target</th><th>Status</th><th>Run</th><th>When</th></tr>
+  </thead>
+  <tbody>
+    {% for action in actions %}
+      <tr>
+        <td>#{{ action.id }}</td>
+        <td><a href="{{ url_for('job_detail', job_id=action.job_id) }}">#{{ action.job_id }}</a></td>
+        <td class="operation">{{ action.operation }}</td>
+        <td>{% if action.parent_action_id %}<a href="#action-{{ action.parent_action_id }}">#{{ action.parent_action_id }}</a>{% else %}—{% endif %}</td>
+        <td class="path">{{ action.source_path }}</td>
+        <td class="path">{{ action.target_path }}</td>
+        <td class="status status-{{ action.status }}">{{ action.status }}</td>
+        <td>{{ action.run }}</td>
+        <td class="muted">{{ action.updated_at }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No operations have run yet.</p>
+{% endif %}
+{% endblock %}

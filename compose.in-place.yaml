@@ -1,0 +1,31 @@
+services:
+  web:
+    environment:
+      - OUTPUT_MODE=in_place
+    volumes:
+      - type: bind
+        source: ${INCOMING_HOST_PATH:?set INCOMING_HOST_PATH}
+        target: /incoming/tv
+        read_only: true
+      - type: bind
+        source: ${LIBRARY_HOST_PATH:?set LIBRARY_HOST_PATH}
+        target: /library/tv
+        read_only: true
+      - type: bind
+        source: ${STATE_HOST_PATH:?set STATE_HOST_PATH}
+        target: /state
+
+  worker:
+    environment:
+      - OUTPUT_MODE=in_place
+    volumes:
+      - type: bind
+        source: ${INCOMING_HOST_PATH:?set INCOMING_HOST_PATH}
+        target: /incoming/tv
+      - type: bind
+        source: ${LIBRARY_HOST_PATH:?set LIBRARY_HOST_PATH}
+        target: /library/tv
+        read_only: true
+      - type: bind
+        source: ${STATE_HOST_PATH:?set STATE_HOST_PATH}
+        target: /state

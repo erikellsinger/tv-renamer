@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% block title %}{{ brand }} · job #{{ job.id }}{% endblock %}
+{% block content %}
+<h1>Job #{{ job.id }} <span class="status status-{{ job.status }}">{{ job.status }}</span></h1>
+<p class="path">{{ job.source_path }}</p>
+
+{% if plan %}
+<section class="card">
+  <h2>Plan</h2>
+  <dl class="summary">
+    <div><dt>Show</dt><dd>{{ plan.show or '—' }}{% if plan.year %} ({{ plan.year }}){% endif %}</dd></div>
+    <div><dt>Season</dt><dd>{% if plan.season is not none %}S{{ '%02d'|format(plan.season) }}{% else %}—{% endif %}</dd></div>
+    <div><dt>Confidence</dt><dd>{% if plan.confidence is not none %}{{ '%.2f'|format(plan.confidence) }} ({{ plan.confidence_level }}){% else %}—{% endif %}</dd></div>
+    <div><dt>Coverage</dt><dd>{{ coverage.matched }} matched of {{ coverage.expected }} episode(s), {{ coverage.titles }} title(s) discovered</dd></div>
+    <div><dt>Metadata</dt><dd>{{ plan.metadata_source or 'unknown' }}</dd></div>
+    <div><dt>Run</dt><dd>{{ job.run }}</dd></div>
+  </dl>
+
+  {% if mismatched %}
+    <p class="warn">This plan used a settings snapshot that differs from the current settings:
+      {{ mismatched|join(', ') }}. Rematch the job to apply the new settings.</p>
+  {% endif %}
+
+  {% if plan.warnings %}
+    <h3>Warnings</h3>
+    <ul class="warnings">
+      {% for warning in plan.warnings %}<li>{{ warning }}</li>{% endfor %}
+    </ul>
+  {% endif %}
+
+  {% if plan.unassigned_episodes %}
+    <p class="warn">Episodes without a matching title: {{ plan.unassigned_episodes|join(', ') }}</p>
+  {% endif %}
+  {% if plan.gaps %}
+    <p class="warn">Explicit disc layout gaps: {{ plan.gaps|join(', ') }}</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Files</h2>
+  <table>
+    <thead>
+      <tr><th>File</th><th>Disc</th><th>Title</th><th>Duration</th><th>Episode</th><th>Target</th><th>Status</th><th>Message</th></tr>
+    </thead>
+    <tbody>
+      {% for file in files %}
+        {% set entry = entries.get(file.source_path, {}) %}
+        <tr>
+          <td class="path">{{ file.filename }}</td>
+          <td>{{ file.disc if file.disc is not none else '—' }}</td>
+          <td>{{ file.title_index if file.title_index is not none else '—' }}</td>
+          <td>{% if file.duration %}{{ '%.1f'|format(file.duration / 60) }} min{% else %}—{% endif %}</td>
+          <td>
+            {% if file.episode is not none %}
+              S{{ '%02d'|format(file.season if file.season is not none else (plan.season or 0)) }}E{{ '%02d'|format(file.episode) }}
+              {% if file.episode_title %}· {{ file.episode_title }}{% endif %}
+            {% else %}
+              —
+            {% endif %}
+          </td>
+          <td class="path">{{ file.target_path or '—' }}</td>
+          <td class="status status-{{ file.status }}">{{ file.status }}</td>
+          <td class="message">{{ file.message or '' }}</td>
+        </tr>
+        {% if editable and file.status == 'pending' %}
+          <tr class="edit-row">
+            <td colspan="8">
+              <form method="post" action="{{ url_for('file_episode', file_id=file.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <label>Season <input type="number" min="0" name="season" value="{{ file.season if file.season is not none else (plan.season or 0) }}"></label>
+                <label>Episode <input type="number" min="0" name="episode" value="{{ file.episode if file.episode is not none else 0 }}"></label>
+                <label>Title <input type="text" name="episode_title" value="{{ file.episode_title or entry.episode_title or '' }}" maxlength="200"></label>
+                <button type="submit">Update episode</button>
+              </form>
+            </td>
+          </tr>
+        {% endif %}
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
+<section class="card">
+  <p class="muted">This job has no plan yet{% if job.error %} because: {{ job.error }}{% endif %}.</p>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Actions</h2>
+  <div class="buttons">
+    {% if job.status == 'ready' %}
+      <form method="post" action="{{ url_for('job_approve', job_id=job.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Approve plan</button>
+      </form>
+    {% endif %}
+    {% if job.status in ('done', 'partial') %}
+      <form method="post" action="{{ url_for('job_undo', job_id=job.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Undo last apply</button>
+      </form>
+    {% endif %}
+    {% if job.status in ('ignored', 'ready', 'approved', 'failed', 'partial', 'done', 'undone') %}
+      <form method="post" action="{{ url_for('job_rematch', job_id=job.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Rematch</button>
+      </form>
+      <form method="post" action="{{ url_for('job_rescan', job_id=job.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Rescan</button>
+      </form>
+    {% endif %}
+    {% if job.status not in ('ignored', 'undone') and not busy %}
+      <form method="post" action="{{ url_for('job_ignore', job_id=job.id) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit">Ignore</button>
+      </form>
+    {% endif %}
+  </div>
+  {% if busy %}
+    <p class="muted">The worker is busy with this job; forms are restricted until it finishes.</p>
+  {% endif %}
+
+  {% if actions %}
+    <table>
+      <thead>
+        <tr><th>Action</th><th>Operation</th><th>Parent</th><th>Source</th><th>Target</th><th>Status</th><th>Message</th></tr>
+      </thead>
+      <tbody>
+        {% for action in actions %}
+          <tr id="action-{{ action.id }}">
+            <td>#{{ action.id }}</td>
+            <td class="operation">{{ action.operation }}</td>
+            <td>{% if action.parent_action_id %}<a href="#action-{{ action.parent_action_id }}">#{{ action.parent_action_id }}</a>{% else %}—{% endif %}</td>
+            <td class="path">{{ action.source_path }}</td>
+            <td class="path">{{ action.target_path }}</td>
+            <td class="status status-{{ action.status }}">{{ action.status }}</td>
+            <td class="message">{{ action.message or '' }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted">No filesystem operations have been journaled for this job.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Snapshot</h2>
+  <pre>{{ snapshot|tojson(indent=2) }}</pre>
+</section>
+{% endblock %}

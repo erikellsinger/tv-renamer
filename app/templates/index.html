@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}{{ brand }} · overview{% endblock %}
+{% block content %}
+<h1>Overview</h1>
+
+<section class="card">
+  <h2>Worker</h2>
+  <p class="{% if heartbeat.ok %}ok{% else %}warn{% endif %}">{{ heartbeat.message }}</p>
+  <p class="muted">Heartbeat age: {{ heartbeat.age if heartbeat.age is not none else 'unknown' }}s</p>
+</section>
+
+<section class="card">
+  <h2>Queues</h2>
+  <dl class="counts">
+    {% for status, count in counts.items()|sort %}
+      <div><dt>{{ status }}</dt><dd>{{ count }}</dd></div>
+    {% else %}
+      <p class="muted">No jobs recorded yet. ARM output found under <code>{{ settings.incoming_root }}</code> will appear here.</p>
+    {% endfor %}
+  </dl>
+</section>
+
+<section class="card">
+  <h2>Latest jobs</h2>
+  {% if jobs %}
+    <table>
+      <thead>
+        <tr><th>Job</th><th>Source</th><th>Show</th><th>Status</th><th>Run</th><th>Updated</th></tr>
+      </thead>
+      <tbody>
+        {% for job in jobs %}
+          <tr>
+            <td><a href="{{ url_for('job_detail', job_id=job.id) }}">#{{ job.id }}</a></td>
+            <td class="path">{{ job.source_path }}</td>
+            <td>{{ job.show or '—' }}{% if job.season is not none %} S{{ '%02d'|format(job.season) }}{% endif %}</td>
+            <td class="status status-{{ job.status }}">{{ job.status }}</td>
+            <td>{{ job.run }}</td>
+            <td class="muted">{{ job.updated_at }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  {% else %}
+    <p class="muted">Nothing to review yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

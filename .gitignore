@@ -1,0 +1,29 @@
+# Secrets and local environment
+.env
+*.env
+!*.env.example
+!truenas-secrets.env.example
+
+# State, databases, caches
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+state/
+heartbeat
+*.plan.json
+metadata-cache/
+cache/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+
+# Editors and OS
+.DS_Store
+*.swp
+.idea/
+.vscode/

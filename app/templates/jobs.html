@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block title %}{{ brand }} · jobs{% endblock %}
+{% block content %}
+<h1>Jobs</h1>
+{% if jobs %}
+<table>
+  <thead>
+    <tr><th>Job</th><th>Source</th><th>Status</th><th>Run</th><th>Confidence</th><th>Error</th><th>Updated</th></tr>
+  </thead>
+  <tbody>
+    {% for job in jobs %}
+      <tr>
+        <td><a href="{{ url_for('job_detail', job_id=job.id) }}">#{{ job.id }}</a></td>
+        <td class="path">{{ job.source_path }}</td>
+        <td class="status status-{{ job.status }}">{{ job.status }}</td>
+        <td>{{ job.run }}</td>
+        <td>{% if job.confidence is not none %}{{ '%.2f'|format(job.confidence) }}{% else %}—{% endif %}</td>
+        <td class="message">{{ job.error or '' }}</td>
+        <td class="muted">{{ job.updated_at }}</td>
+      </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No jobs yet.</p>
+{% endif %}
+{% endblock %}

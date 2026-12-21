@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>{% block title %}{{ brand }}{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="topbar">
+      <span class="brand">{{ brand }}</span>
+      <nav>
+        <a href="{{ url_for('index') }}">Overview</a>
+        <a href="{{ url_for('jobs') }}">Jobs</a>
+        <a href="{{ url_for('history') }}">History</a>
+        <a href="{{ url_for('settings_view') }}">Settings</a>
+      </nav>
+    </header>
+    <main id="main">
+      {% with messages = get_flashed_messages() %}
+        {% if messages %}
+          <ul class="flashes">
+            {% for message in messages %}
+              <li>{{ message }}</li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      {% endwith %}
+      {% block content %}{% endblock %}
+    </main>
+    <footer>
+      <span>{{ brand }} · review-first renaming for ARM title files</span>
+      <span>{% if auth_mode == 'open' %}Unauthenticated trusted-network mode{% else %}Basic authentication enabled{% endif %}</span>
+    </footer>
+  </body>
+</html>
