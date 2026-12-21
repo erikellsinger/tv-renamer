@@ -340,9 +340,9 @@ mode on a live install requires rematching ready jobs.
 
 ## 7. Deployment and CI
 
-- `Dockerfile`: `FROM --platform=$TARGETPLATFORM python:3-slim` (buildx rejects a constant `--platform`;
-  the amd64 pin lives in Compose `platforms` and the CI `build-push` step), `ca-certificates` + `ffmpeg` +
-  `tini` with apt lists removed, nonroot
+- `Dockerfile`: `FROM python:3-slim` with no `--platform` flag: buildx rejects a constant value and treats
+  `$TARGETPLATFORM` as redundant, so the amd64 pin lives in Compose `platforms` and the CI `build-push`
+  step. Installs `ca-certificates` + `ffmpeg` + `tini` with apt lists removed, nonroot
   UID/GID built from build args, `/app` holds only `app/` and `LICENSE`, `USER` set in the image, entrypoint
   through `tini`, default CMD is the Gunicorn factory command.
 - `docker-entrypoint.sh`: exits 1 as root, when `STATE_DIR` is missing, or when it is not writable; applies
