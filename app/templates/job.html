@@ -124,13 +124,14 @@
   {% if actions %}
     <table>
       <thead>
-        <tr><th>Action</th><th>Operation</th><th>Parent</th><th>Source</th><th>Target</th><th>Status</th><th>Message</th></tr>
+        <tr><th>Action</th><th>Operation</th><th>File</th><th>Parent</th><th>Source</th><th>Target</th><th>Status</th><th>Message</th></tr>
       </thead>
       <tbody>
         {% for action in actions %}
           <tr id="action-{{ action.id }}">
             <td>#{{ action.id }}</td>
             <td class="operation">{{ action.operation }}</td>
+            <td class="path">{{ action.filename or '—' }}</td>
             <td>{% if action.parent_action_id %}<a href="#action-{{ action.parent_action_id }}">#{{ action.parent_action_id }}</a>{% else %}—{% endif %}</td>
             <td class="path">{{ action.source_path }}</td>
             <td class="path">{{ action.target_path }}</td>

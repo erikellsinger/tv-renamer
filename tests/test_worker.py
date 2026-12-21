@@ -344,6 +344,64 @@ class UndoTests(WorkerTestCase):
         self.assertEqual(len(ambiguous), 1)
 
 
+class UndoGuardTests(WorkerTestCase):
+    def test_undone_job_does_not_requeue_while_sources_are_unchanged(self):
+        self.disc_one()
+        w = self.make_worker()
+        w.run_once()
+        job = self.db.list_jobs()[0]
+        self.approve(job["id"])
+        w.run_once()
+        self.assertEqual(self.db.get_job(job["id"])["status"], "done")
+        self.assertTrue(self.db.transition(job["id"], "done", "undo_requested"))
+        w.run_once()
+        undone = self.db.get_job(job["id"])
+        self.assertEqual(undone["status"], "undone")
+        self.assertTrue(undone["remaining_fingerprint"])
+        w.run_once()
+        after = self.db.get_job(job["id"])
+        self.assertEqual(after["status"], "undone")
+        self.assertEqual(after["run"], undone["run"])
+
+    def test_a_new_title_after_undo_still_requeues(self):
+        self.disc_one()
+        w = self.make_worker()
+        w.run_once()
+        job = self.db.list_jobs()[0]
+        self.approve(job["id"])
+        w.run_once()
+        self.assertTrue(self.db.transition(job["id"], "done", "undo_requested"))
+        w.run_once()
+        self.assertEqual(self.db.get_job(job["id"])["status"], "undone")
+        self.write_media("Show/Disc1/Movie_t03.mkv", 45)
+        w.run_once()
+        self.assertEqual(self.db.get_job(job["id"])["run"], 2)
+
+    def test_undo_refuses_a_renamed_file_that_changed_size(self):
+        self.disc_one()
+        w = self.make_worker()
+        w.run_once()
+        job = self.db.list_jobs()[0]
+        self.approve(job["id"])
+        w.run_once()
+        self.assertEqual(self.db.get_job(job["id"])["status"], "done")
+        replaced = self.library / "Show" / "Season 01" / "Show S01E01 - Pilot.mkv"
+        replaced.write_bytes(b"a different, much longer payload")
+        self.assertTrue(self.db.transition(job["id"], "done", "undo_requested"))
+        w.run_once()
+        job = self.db.get_job(job["id"])
+        self.assertEqual(job["status"], "partial")
+        self.assertTrue(replaced.exists())
+        self.assertFalse((self.incoming / "Show" / "Disc1" / "Movie_t01.mkv").exists())
+        undos = [
+            action
+            for action in self.db.list_actions(job["id"])
+            if action["operation"] == "undo" and action["status"] == "ambiguous"
+        ]
+        self.assertEqual(len(undos), 1)
+        self.assertIn("changed size", undos[0]["message"])
+
+
 class MatcherArgumentTests(unittest.TestCase):
     def test_command_contains_every_documented_flag(self):
         settings = dict(config.DEFAULT_SETTINGS, cache_dir="/state/metadata-cache")
@@ -377,6 +435,26 @@ class MatcherArgumentTests(unittest.TestCase):
         self.assertEqual(command[command.index("--exclude-file") + 1], "/incoming/tv/Show/Disc1/Movie_t99.mkv")
         self.assertEqual(command[command.index("--metadata") + 1], "/incoming/tv/Show/metadata.json")
         self.assertEqual(command[command.index("--show") + 1], "Show")
+
+    def test_command_passes_the_path_context_between_root_and_job(self):
+        settings = dict(
+            config.DEFAULT_SETTINGS,
+            incoming_root="/incoming/tv",
+            cache_dir="/state/metadata-cache",
+        )
+        nested = worker.build_matcher_command(
+            settings, "/incoming/tv/Show (2020)/Season 02", "/out.json", base_command=["matcher"]
+        )
+        self.assertEqual(nested[nested.index("--path-context") + 1], "Show (2020)")
+        self.assertEqual(nested.count("--path-context"), 1)
+        shallow = worker.build_matcher_command(
+            settings, "/incoming/tv/Show (2020)", "/out.json", base_command=["matcher"]
+        )
+        self.assertNotIn("--path-context", shallow)
+        unrelated = worker.build_matcher_command(
+            settings, "/elsewhere/Show (2020)", "/out.json", base_command=["matcher"]
+        )
+        self.assertNotIn("--path-context", unrelated)
 
     def test_command_omits_missing_overrides(self):
         command = worker.build_matcher_command(
